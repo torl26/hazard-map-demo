@@ -65,12 +65,12 @@ export function findArticulationPoints(graph) {
   return articulationPoints;
 }
 
-// ===== Vitality(バス停除去の影響度合い) =====
-// そのバス停を実際に取り除いてグラフ全体の効率性を再計算する方式は
-// O(ノード数^2 × (V+E)) と重く、バス停が数百件規模になると描画がフリーズしてしまう。
+// ===== Vitality(拠点除去の影響度合い) =====
+// その拠点を実際に取り除いてグラフ全体の効率性を再計算する方式は
+// O(ノード数^2 × (V+E)) と重く、拠点数が数百件規模になると描画がフリーズしてしまう。
 // そのため、1回のBrandesのアルゴリズム(O(V×(V+E)))で計算できる正規化媒介中心性
-// (＝全ペア間最短経路のうちそのバス停を経由する割合)をVitalityの指標として使う。
-// 値が大きいほど「多くの経路がこのバス停を経由している」＝削除の影響が大きい。
+// (＝全ペア間最短経路のうちその拠点を経由する割合)をVitalityの指標として使う。
+// 値が大きいほど「多くの経路がこの拠点を経由している」＝削除の影響が大きい。
 export function computeVitality(graph) {
   // ノード数が多いと重いので上限を設定(BETWEENNESS_NODE_THRESHOLDの説明を参照)。
   // 超える場合は関節点判定(高速)のみでVitality=0として扱う。
@@ -100,13 +100,13 @@ export function haversineDistance(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-// 徒歩での代替可能性を判定する閾値(メートル)。これより近くに他のバス停があれば代替可能とみなす。
+// 徒歩での代替可能性を判定する閾値(メートル)。これより近くに他の拠点があれば代替可能とみなす。
 const NEARBY_ALTERNATIVE_RADIUS_M = 400;
 // Vitality(正規化媒介中心性)がこの値以上なら「注意」とする閾値
 const VITALITY_CAUTION_THRESHOLD = 0.02;
 
 // ===== 最寄り代替拠点探索用の空間グリッドインデックス =====
-// 全ペア総当たり(O(拠点数^2))はバス停(数百件)では問題にならないが、
+// 全ペア総当たり(O(拠点数^2))は拠点数が数百件程度では問題にならないが、
 // 道路交差点(数万件)では致命的に遅くなる(ブラウザタブがフリーズする)。
 // 緯度経度を固定サイズのグリッドセルに分け、見つかった最短距離が
 // 「既に調べ終えた範囲の外側は確実にそれより遠い」と言える距離を
@@ -119,8 +119,7 @@ const VITALITY_CAUTION_THRESHOLD = 0.02;
 // この保証があるため、「ringまで調べ終えた」時点で、まだ調べていない
 // セルにある点は必ず ring×radiusMeters より遠い、と言い切れる
 // (以前の実装は3x3固定で打ち切っていたため、半径を超えた位置にしか
-// 他の拠点がない疎なデータ(バス停・駅)で本来の最近傍を見逃し、
-// Infinityを返してしまっていた)。
+// 他の拠点がない疎なデータで本来の最近傍を見逃し、Infinityを返してしまっていた)。
 function buildSpatialGrid(points, radiusMeters, allLatDegs) {
   const mostPolarLatDeg = allLatDegs.reduce((max, lat) => Math.max(max, Math.abs(lat)), 0);
   const metersPerDegreeLon = 111320 * Math.cos((mostPolarLatDeg * Math.PI) / 180);
@@ -188,20 +187,20 @@ function nearestOtherDistance(point, index) {
   return nearest;
 }
 
-// ===== バス停ごとの削除安全度を判定する =====
-// busData: { stops: [{id, name, lat, lng, connectedStopIds?}] }
-// graph: buildGraphFromLocalData(busData) で構築済みのグラフ
-export function assessRemovalSafety(graph, busData) {
+// ===== 拠点ごとの削除安全度を判定する =====
+// data: { stops: [{id, name, lat, lng, connectedStopIds?}] }
+// graph: buildGraphFromLocalData(data) で構築済みのグラフ
+export function assessRemovalSafety(graph, data) {
   const articulationPoints = findArticulationPoints(graph);
   const vitality = computeVitality(graph);
 
-  const pointsWithCoords = busData.stops
+  const pointsWithCoords = data.stops
     .filter(s => typeof s.lat === 'number' && typeof s.lng === 'number')
     .map(s => ({ id: String(s.id), lat: s.lat, lng: s.lng }));
   const spatialIndex = buildSpatialGrid(pointsWithCoords, NEARBY_ALTERNATIVE_RADIUS_M, pointsWithCoords.map(p => p.lat));
 
   const result = {};
-  busData.stops.forEach(stop => {
+  data.stops.forEach(stop => {
     const id = String(stop.id);
     if (!graph.hasNode(id)) return;
 
@@ -221,16 +220,16 @@ export function assessRemovalSafety(graph, busData) {
       reason = '削除するとネットワークが分断される';
     } else if (v >= VITALITY_CAUTION_THRESHOLD) {
       level = 'caution';
-      reason = `多くの経路がこのバス停を経由している(Vitality ${(v * 100).toFixed(1)}%)`;
+      reason = `多くの経路がこの拠点を経由している(Vitality ${(v * 100).toFixed(1)}%)`;
     } else if (!hasCoords) {
       level = 'caution';
-      reason = '座標が未登録のため、近隣バス停との重複を判定できない';
+      reason = '座標が未登録のため、近隣拠点との重複を判定できない';
     } else if (!hasNearbyAlternative) {
       level = 'caution';
-      reason = `${NEARBY_ALTERNATIVE_RADIUS_M}m以内に代替バス停がない`;
+      reason = `${NEARBY_ALTERNATIVE_RADIUS_M}m以内に代替拠点がない`;
     } else {
       level = 'safe';
-      reason = '代替バス停があり、削除の影響は小さい';
+      reason = '代替拠点があり、削除の影響は小さい';
     }
 
     result[id] = {

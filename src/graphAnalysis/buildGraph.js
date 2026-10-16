@@ -3,8 +3,8 @@ import { degreeCentrality } from 'graphology-metrics/centrality/degree';
 import betweennessCentrality from 'graphology-metrics/centrality/betweenness';
 import forceAtlas2 from 'graphology-layout-forceatlas2';
 
-// 媒介中心性(betweenness centrality)はO(ノード数×エッジ数)で、バス停/駅
-// (数百件)では問題にならないが、道路交差点網(数万件)では実測で数十分かかり
+// 媒介中心性(betweenness centrality)はO(ノード数×エッジ数)で、拠点数が
+// 数百件程度では問題にならないが、道路交差点網(数万件)では実測で数十分かかり
 // ブラウザがフリーズする(32,803ノードの実データで buildGraphFromLocalData 側が
 // 約31分、removalSafety.js の computeVitality 側が約161分かかることを確認済み)。
 // このノード数を超えるグラフでは媒介中心性の計算自体をスキップし、
@@ -40,10 +40,10 @@ export function scoreToColor(score) {
   return `rgb(${last.join(',')})`;
 }
 
-// 路線ごとに色分けするためのパレット
+// 系統ごとに色分けするためのパレット
 const EDGE_PALETTE = ['#60a5fa', '#a78bfa', '#34d399', '#eab308', '#fb7185', '#fb923c', '#22d3ee', '#4ade80'];
 
-// 系統(routes)に属さない、バス停個別のconnectionsから作るエッジの色
+// 系統(routes)に属さない、拠点個別のconnectionsから作るエッジの色
 const CONNECTION_EDGE_COLOR = '#94a3b8'; // slate-400
 
 function normalize(values) {
@@ -79,7 +79,7 @@ function applyImportanceScores(graph, weights = DEFAULT_WEIGHTS) {
   const nodes = graph.nodes();
   const degreeVals = nodes.map(n => degree[n] ?? 0);
   const betweennessVals = nodes.map(n => betweenness[n] ?? 0);
-  // バス停の地域人口(町丁目)。座標未確定などで無い場合は0(最下位)として扱う。
+  // 拠点の地域人口(町丁目)。座標未確定などで無い場合は0(最下位)として扱う。
   const populationVals = nodes.map(n => graph.getNodeAttribute(n, 'population') ?? 0);
 
   const degreeNorm = normalize(degreeVals);
@@ -109,15 +109,16 @@ function applyImportanceScores(graph, weights = DEFAULT_WEIGHTS) {
   return graph;
 }
 
-// 自作JSON(busData.json)からグラフを構築する
-// busData.json は { stops: [{id, name, lat, lng, connectedStopIds: [id,...]}] } の形式
-// lat/lngはnullの場合がある(座標未調査のバス停)。その場合は接続先の座標から位置を推定して描画する。
+// 自作JSON(roadData.json等)からグラフを構築する
+// データは { stops: [{id, name, lat, lng, connectedStopIds: [id,...]}] } の形式
+// (バス停データ用に定まった形式だが、交差点や駅など任意の拠点データに流用できる)。
+// lat/lngはnullの場合がある(座標未調査の拠点)。その場合は接続先の座標から位置を推定して描画する。
 // layout: 'geo'(実際の緯度経度で配置) | 'force'(ForceAtlas2で接続関係を基にレイアウト、エッジの交差を減らす)
-export function buildGraphFromLocalData(busData, { layout = 'geo', weights } = {}) {
+export function buildGraphFromLocalData(data, { layout = 'geo', weights } = {}) {
   const graph = new Graph({ multi: false, type: 'undirected' });
-  const stopIds = new Set(busData.stops.map(s => String(s.id)));
+  const nodeIds = new Set(data.stops.map(s => String(s.id)));
 
-  busData.stops.forEach(s => {
+  data.stops.forEach(s => {
     const nodeId = String(s.id);
     const hasCoords = typeof s.lat === 'number' && typeof s.lng === 'number';
     graph.addNode(nodeId, {
@@ -135,9 +136,9 @@ export function buildGraphFromLocalData(busData, { layout = 'geo', weights } = {
   });
 
   // routes(存在すれば)からのエッジ。系統ごとに色分けする(現行データには無いが後方互換のため残す)
-  (busData.routes || []).forEach((r, routeIndex) => {
+  (data.routes || []).forEach((r, routeIndex) => {
     const edgeColor = EDGE_PALETTE[routeIndex % EDGE_PALETTE.length];
-    const stops = (r.stops || []).map(String).filter(id => stopIds.has(id));
+    const stops = (r.stops || []).map(String).filter(id => nodeIds.has(id));
     for (let i = 0; i < stops.length - 1; i++) {
       const src = stops[i];
       const dst = stops[i + 1];
@@ -148,12 +149,12 @@ export function buildGraphFromLocalData(busData, { layout = 'geo', weights } = {
     }
   });
 
-  // stops[].connectedStopIdsからのエッジ（バス停間の直接接続）
-  busData.stops.forEach(s => {
+  // stops[].connectedStopIdsからのエッジ（拠点間の直接接続）
+  data.stops.forEach(s => {
     const src = String(s.id);
     (s.connectedStopIds || []).forEach(targetId => {
       const dst = String(targetId);
-      if (src === dst || !stopIds.has(dst)) return;
+      if (src === dst || !nodeIds.has(dst)) return;
       if (!graph.hasEdge(src, dst)) {
         graph.addEdge(src, dst, { size: 1, color: CONNECTION_EDGE_COLOR });
       }
@@ -171,8 +172,8 @@ export function buildGraphFromLocalData(busData, { layout = 'geo', weights } = {
 }
 
 // ===== ForceAtlas2による力学的レイアウト =====
-// 実際の地理座標だとバス停間の接続がジグザグに交差して見づらくなるため、
-// 接続関係(グラフ構造)を基にノードを再配置し、つながりの強いバス停同士を近づけて
+// 実際の地理座標だと拠点間の接続がジグザグに交差して見づらくなるため、
+// 接続関係(グラフ構造)を基にノードを再配置し、つながりの強い拠点同士を近づけて
 // エッジの交差を減らす。座標(lat/lon)自体は変えず、表示位置(x/y)だけを差し替える。
 function applyForceDirectedLayout(graph) {
   const settings = forceAtlas2.inferSettings(graph);
@@ -180,7 +181,7 @@ function applyForceDirectedLayout(graph) {
 }
 
 // ===== 座標未確定ノードの位置推定 =====
-// lat/lngがnullのバス停は、接続relationshipから位置を割り出す。
+// lat/lngがnullの拠点は、接続relationshipから位置を割り出す。
 // 既知座標のノードは動かさず、未知ノードだけを隣接ノードの平均位置に
 // 反復して近づけていく(離散ラプラス方程式を緩和法で解く、簡易バネモデル)。
 function estimateMissingPositions(graph) {
@@ -227,10 +228,10 @@ function estimateMissingPositions(graph) {
 export function buildGraphFromOSM(stopElements, routeElements) {
   const graph = new Graph({ multi: false, type: 'undirected' });
 
-  // ノードIDのSet（バス停として確認済み）
+  // ノードIDのSet（拠点として確認済み）
   const stopIds = new Set();
 
-  // バス停ノードを追加
+  // 拠点ノードを追加
   stopElements.forEach(el => {
     if (el.type !== 'node') return;
     const nodeId = String(el.id);
@@ -248,7 +249,7 @@ export function buildGraphFromOSM(stopElements, routeElements) {
 
   // ルートからエッジを生成
   // relation の members の中から stop_position/bus_stop を順番に取り出し、
-  // 隣接するバス停同士を接続する
+  // 隣接する拠点同士を接続する
   const routeMap = new Map(); // routeId -> stopId[]
 
   routeElements.forEach(el => {
@@ -280,7 +281,7 @@ export function buildGraphFromOSM(stopElements, routeElements) {
     }
   });
 
-  // 孤立ノード（どの路線にも属さないバス停）も削除せず表示する。
+  // 孤立ノード（どの路線にも属さない拠点）も削除せず表示する。
   // 重要度スコアは自然と最低値（0）になり、小さく表示される。
   return applyImportanceScores(graph);
 }

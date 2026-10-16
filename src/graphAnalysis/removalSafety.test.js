@@ -64,7 +64,7 @@ describe('haversineDistance', () => {
 
 describe('assessRemovalSafety', () => {
   // A-B-C-D の直線(BとCが橋、削除すると分断される)に、Dのすぐ近くにE(代替あり)を追加
-  const busData = {
+  const sampleData = {
     stops: [
       { id: 1, name: 'A', lat: 33.000, lng: 130.000, connectedStopIds: [2] },
       { id: 2, name: 'B', lat: 33.001, lng: 130.000, connectedStopIds: [1, 3] },
@@ -75,15 +75,15 @@ describe('assessRemovalSafety', () => {
   };
 
   it('marks a bridge stop (articulation point) as unsafe', () => {
-    const graph = buildGraphFromLocalData(busData);
-    const safety = assessRemovalSafety(graph, busData);
+    const graph = buildGraphFromLocalData(sampleData);
+    const safety = assessRemovalSafety(graph, sampleData);
     expect(safety['2'].level).toBe('unsafe');
     expect(safety['2'].isArticulation).toBe(true);
   });
 
   it('marks a stop with a very close alternative and low vitality as safe', () => {
-    const graph = buildGraphFromLocalData(busData);
-    const safety = assessRemovalSafety(graph, busData);
+    const graph = buildGraphFromLocalData(sampleData);
+    const safety = assessRemovalSafety(graph, sampleData);
     expect(safety['5'].isArticulation).toBe(false);
     expect(safety['5'].nearestAlternativeDistance).toBeLessThan(400);
   });
@@ -120,7 +120,7 @@ describe('assessRemovalSafety', () => {
   it('finds the true nearest alternative even when it lies well beyond the 400m search radius (sparse data)', () => {
     // 回帰テスト: 空間グリッド導入時、最初の実装は3x3セル(=400m圏内相当)
     // しか調べず、圏内に何も無ければ最寄り距離をInfinityとして返していた。
-    // バス停・駅データのように拠点間隔が400mを大きく超える疎なデータで
+    // 拠点間隔が400mを大きく超える疎なデータで
     // 本来の最寄り距離(920mなど)が消え、既存のバス/駅画面の表示が壊れていた
     // (コードレビューで指摘・実データで確認済み: バス339件中61件、
     // 駅408件中348件が "-" 表示になっていた)。
