@@ -21,14 +21,14 @@ export function describeGeolocationError(error) {
 }
 
 // 現在地をリアルタイムに追跡するフック。
-// 戻り値: { position: {lat,lng}|null, status: 'idle'|'locating'|'done'|'error', errorMessage }
+// 戻り値: { position: {lat,lng}|null, status: 'idle'|'locating'|'done'|'error', errorMessage, retry }
 export function useGeolocation() {
   const [position, setPosition] = useState(null);
   const [status, setStatus] = useState('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const watchIdRef = useRef(null);
 
-  useEffect(() => {
+  function startWatching() {
     if (!isGeolocationSupported()) {
       setStatus('error');
       setErrorMessage('この環境では位置情報が利用できません。');
@@ -47,6 +47,10 @@ export function useGeolocation() {
       },
       { enableHighAccuracy: true }
     );
+  }
+
+  useEffect(() => {
+    startWatching();
 
     return () => {
       if (watchIdRef.current !== null) {
@@ -55,5 +59,15 @@ export function useGeolocation() {
     };
   }, []);
 
-  return { position, status, errorMessage };
+  // POSITION_UNAVAILABLE/TIMEOUT等でのエラー時、ユーザーがその場で再試行できるようにする。
+  // 既存のwatchが残っていれば先に止めてから、mount時と同じ処理を再実行する。
+  function retry() {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    startWatching();
+  }
+
+  return { position, status, errorMessage, retry };
 }

@@ -57,7 +57,7 @@ function RecenterButton({ position }) {
 }
 
 export default function HazardMapView() {
-  const { position, status, errorMessage } = useGeolocation();
+  const { position, status, errorMessage, retry } = useGeolocation();
 
   const danger = position
     ? assessDangerAtPoint(position.lat, position.lng, hazardZones)
@@ -73,7 +73,12 @@ export default function HazardMapView() {
         </span>
       </div>
 
-      {status === 'error' && <div style={styles.banner}>{errorMessage}</div>}
+      {status === 'error' && (
+        <div style={styles.banner}>
+          {errorMessage}
+          <button onClick={retry} style={styles.retryBtn}>再試行</button>
+        </div>
+      )}
       {(status === 'idle' || status === 'locating') && (
         <div style={styles.banner}>現在地を取得中...</div>
       )}
@@ -120,5 +125,10 @@ const styles = {
     position: 'absolute', bottom: 24, right: 24, zIndex: 1000,
     padding: '8px 14px', background: '#2563eb', color: '#fff',
     border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600,
+  },
+  retryBtn: {
+    marginLeft: 12,
+    padding: '4px 12px', background: '#2563eb', color: '#fff',
+    border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13,
   },
 };
