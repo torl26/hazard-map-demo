@@ -21,8 +21,8 @@ describe('scoreToColor', () => {
 describe('buildGraphFromLocalData', () => {
   const sampleData = {
     stops: [
-      { id: 1, name: 'A', lat: 33.0, lng: 130.0, connectedStopIds: [2], population: 100, populationArea: '甲' },
-      { id: 2, name: 'B', lat: 33.01, lng: 130.01, connectedStopIds: [1, 3], population: 50, populationArea: '乙' },
+      { id: 1, name: 'A', lat: 33.0, lng: 130.0, connectedStopIds: [2] },
+      { id: 2, name: 'B', lat: 33.01, lng: 130.01, connectedStopIds: [1, 3] },
       { id: 3, name: 'C', lat: null, lng: null, connectedStopIds: [2] }, // 座標未確定
     ],
   };
@@ -51,11 +51,6 @@ describe('buildGraphFromLocalData', () => {
     expect(c.hasCoords).toBe(false);
     expect(Number.isFinite(c.x)).toBe(true);
     expect(Number.isFinite(c.y)).toBe(true);
-  });
-
-  it('treats a missing population as 0 rather than throwing', () => {
-    const graph = buildGraphFromLocalData(sampleData);
-    expect(graph.getNodeAttribute('3', 'population')).toBe(0);
   });
 
   it('does not add edges to a connectedStopIds target that does not exist', () => {

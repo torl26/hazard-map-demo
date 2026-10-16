@@ -67,7 +67,7 @@ export default function RoadGraphView() {
     setStatus('loading');
     setErrorMsg('');
     try {
-      const g = buildGraphFromLocalData(roadData, { layout: 'geo' });
+      const g = buildGraphFromLocalData(roadData);
       setGraph(g);
       setStatus('done');
     } catch (e) {
