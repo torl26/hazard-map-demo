@@ -1,18 +1,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import RoadGraphView from './features/hazard-map/RoadGraphView.jsx';
-
-// スピナーアニメーション
-const style = document.createElement('style');
-style.textContent = `
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { overflow: hidden; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-`;
-document.head.appendChild(style);
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <RoadGraphView />
+    <div style={{ padding: 24, fontFamily: 'system-ui, sans-serif' }}>
+      リアルタイム危険度マップ(準備中)
+    </div>
   </React.StrictMode>
 );
