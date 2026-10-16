@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, Polygon, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -58,6 +58,7 @@ function RecenterButton({ position }) {
 
 export default function HazardMapView() {
   const { position, status, errorMessage, retry } = useGeolocation();
+  const [showInfo, setShowInfo] = useState(false);
 
   const danger = position
     ? assessDangerAtPoint(position.lat, position.lng, hazardZones)
@@ -71,7 +72,37 @@ export default function HazardMapView() {
         <span style={{ ...styles.badge, background: dangerStyle.color }}>
           {dangerStyle.badge}
         </span>
+        <button
+          style={styles.infoBtn}
+          onClick={() => setShowInfo(v => !v)}
+          aria-label="このアプリについて"
+        >
+          ⓘ
+        </button>
       </div>
+
+      {showInfo && (
+        <div style={styles.infoPanel}>
+          <p style={styles.infoTitle}>このアプリについて</p>
+          <p style={styles.infoText}>
+            ブラウザの位置情報から現在地を取得し、あらかじめ用意した危険エリアと
+            照合して、今いる場所の危険度をリアルタイムに表示します。
+          </p>
+          <p style={styles.infoText}>
+            地図上の色分けの意味:
+          </p>
+          <ul style={styles.infoList}>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 浸水・氾濫などの想定区域内</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 想定区域の周辺</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 想定区域外、または現在地を未取得</li>
+          </ul>
+          <p style={styles.infoNote}>
+            ※ 表示されている危険エリアは、動作確認用の架空のテストデータです。
+            実際の河川水位・気象警報などとは連携していません。
+          </p>
+          <button style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
+        </div>
+      )}
 
       {status === 'error' && (
         <div style={styles.banner}>
@@ -113,13 +144,35 @@ export default function HazardMapView() {
 }
 
 const styles = {
-  root: { display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw' },
+  root: { display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', position: 'relative' },
   header: {
     display: 'flex', alignItems: 'center', gap: 12,
     padding: '12px 20px', background: '#0b0f19', color: '#f8fafc',
   },
   title: { fontWeight: 700, fontSize: 16 },
   badge: { color: '#fff', padding: '3px 10px', borderRadius: 4, fontSize: 12, fontWeight: 600 },
+  infoBtn: {
+    marginLeft: 'auto', width: 24, height: 24,
+    background: 'transparent', color: '#94a3b8',
+    border: '1px solid #475569', borderRadius: '50%',
+    cursor: 'pointer', fontSize: 13, lineHeight: 1,
+    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
+  },
+  infoPanel: {
+    position: 'absolute', top: 56, right: 20, zIndex: 1000,
+    width: 300, padding: '16px 18px', borderRadius: 8,
+    background: '#0f172a', color: '#e2e8f0',
+    boxShadow: '0 8px 24px rgba(0,0,0,0.4)', fontSize: 13, lineHeight: 1.6,
+  },
+  infoTitle: { margin: '0 0 8px', fontWeight: 700, fontSize: 14, color: '#f8fafc' },
+  infoText: { margin: '0 0 8px', color: '#cbd5e1' },
+  infoList: { margin: '0 0 8px', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 },
+  infoDot: { display: 'inline-block', width: 8, height: 8, borderRadius: '50%', marginRight: 8 },
+  infoNote: { margin: '8px 0 12px', color: '#94a3b8', fontSize: 12 },
+  infoCloseBtn: {
+    padding: '4px 14px', background: '#334155', color: '#fff',
+    border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12,
+  },
   banner: { padding: '8px 20px', background: '#1e293b', color: '#f8fafc', fontSize: 13 },
   recenterBtn: {
     position: 'absolute', bottom: 24, right: 24, zIndex: 1000,
