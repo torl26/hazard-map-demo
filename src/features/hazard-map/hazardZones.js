@@ -27,4 +27,10 @@ export const hazardZones = [
       ],
     },
   },
+  {
+    id: 'zone-kosen',
+    name: '久留米高専周辺氾濫想定区域(テストデータ)',
+    level: 'danger',
+    shape: { type: 'circle', center: [33.335373, 130.509216], radiusM: 500 },
+  },
 ];
