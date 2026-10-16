@@ -1,9 +1,8 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { SigmaContainer, useRegisterEvents, useSigma } from '@react-sigma/core';
 import '@react-sigma/core/lib/style.css';
 import roadData from '../../data/roadData.json';
 import { buildGraphFromLocalData } from '../../graphAnalysis/buildGraph.js';
-import { assessRemovalSafety } from '../../graphAnalysis/removalSafety.js';
 
 // ===== ホバー時のみ表示するラベル（背景ボックス付き） =====
 function drawHoverLabel(context, data, settings) {
@@ -50,13 +49,6 @@ function GraphEvents({ onNodeClick, onStageClick }) {
   return null;
 }
 
-const SAFETY_STYLE = {
-  safe: { label: '安全', color: '#4ade80' },
-  caution: { label: '注意', color: '#fbbf24' },
-  unsafe: { label: '危険', color: '#f87171' },
-};
-const SAFETY_LEVEL_ORDER = { unsafe: 2, caution: 1, safe: 0 };
-
 export default function RoadGraphView() {
   const [graph, setGraph] = useState(null);
   const [status, setStatus] = useState('idle'); // idle | loading | done | error
@@ -75,38 +67,6 @@ export default function RoadGraphView() {
       setStatus('error');
     }
   }, []);
-
-  const removalSafety = useMemo(() => {
-    if (!graph) return null;
-    return assessRemovalSafety(graph, roadData);
-  }, [graph]);
-
-  const ranking = useMemo(() => {
-    if (!graph) return [];
-    const arr = [];
-    graph.forEachNode((node, attrs) => {
-      arr.push({ id: node, label: attrs.label, color: attrs.color, score: Math.round(attrs.importance * 100) });
-    });
-    arr.sort((a, b) => b.score - a.score);
-    return arr;
-  }, [graph]);
-
-  const dangerRanking = useMemo(() => {
-    if (!graph || !removalSafety) return [];
-    const arr = [];
-    graph.forEachNode((node, attrs) => {
-      const safety = removalSafety[node];
-      if (!safety) return;
-      arr.push({ id: node, label: attrs.label, level: safety.level, vitality: safety.vitality });
-    });
-    arr.sort((a, b) => SAFETY_LEVEL_ORDER[b.level] - SAFETY_LEVEL_ORDER[a.level] || b.vitality - a.vitality);
-    return arr;
-  }, [graph, removalSafety]);
-
-  const handleSelectFromRanking = (nodeId) => {
-    if (!graph) return;
-    setSelectedNode({ ...graph.getNodeAttributes(nodeId), id: nodeId });
-  };
 
   const badgeLabel = {
     idle: '未読込',
@@ -139,7 +99,7 @@ export default function RoadGraphView() {
               <p style={styles.placeholderTitle}>「データ読込・描画」を押してください</p>
               <p style={styles.placeholderSub}>
                 roadData.json から道路交差点ネットワークを読み込み、<br />
-                重要度・削除安全度を可視化します
+                重要度を可視化します
               </p>
             </div>
           )}
@@ -186,42 +146,6 @@ export default function RoadGraphView() {
             </SigmaContainer>
           )}
         </div>
-
-        <div style={styles.rightPanel}>
-          {ranking.length > 0 && (
-            <div>
-              <p style={styles.sectionTitle}>重要度ランキング</p>
-              <div style={styles.rankingList}>
-                {ranking.slice(0, 15).map((n, i) => (
-                  <div key={n.id} style={styles.rankingRow} onClick={() => handleSelectFromRanking(n.id)}>
-                    <span style={styles.rankNum}>{i + 1}</span>
-                    <span style={{ ...styles.rankDot, background: n.color }} />
-                    <span style={styles.rankName}>{n.label}</span>
-                    <span style={styles.rankScore}>{n.score}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {dangerRanking.length > 0 && (
-            <div>
-              <p style={styles.sectionTitle}>危険度ランキング（関節点・Vitality）</p>
-              <div style={styles.rankingList}>
-                {dangerRanking.slice(0, 15).map((n, i) => {
-                  const s = SAFETY_STYLE[n.level];
-                  return (
-                    <div key={n.id} style={styles.rankingRow} onClick={() => handleSelectFromRanking(n.id)}>
-                      <span style={styles.rankNum}>{i + 1}</span>
-                      <span style={{ ...styles.rankDot, background: s.color }} />
-                      <span style={styles.rankName}>{n.label}</span>
-                      <span style={{ ...styles.rankScore, color: s.color }}>{s.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -257,12 +181,6 @@ const styles = {
     borderRight: '1px solid rgba(148,163,184,0.12)',
     padding: 24, overflowY: 'auto',
   },
-  rightPanel: {
-    width: 320, flexShrink: 0,
-    borderLeft: '1px solid rgba(148,163,184,0.12)',
-    padding: 24, overflowY: 'auto',
-    display: 'flex', flexDirection: 'column', gap: 20,
-  },
   sectionTitle: { margin: '0 0 16px', fontWeight: 600, fontSize: 13, color: '#cbd5e1' },
   legendDesc: { margin: '0 0 10px', fontSize: 12, color: '#64748b' },
   legendGrad: {
@@ -288,14 +206,4 @@ const styles = {
   },
   placeholderTitle: { fontSize: 16, fontWeight: 500, color: '#94a3b8', margin: 0 },
   placeholderSub: { fontSize: 13, lineHeight: 1.7, margin: 0, color: '#475569' },
-  rankingList: { display: 'flex', flexDirection: 'column', maxHeight: 320, overflowY: 'auto' },
-  rankingRow: {
-    display: 'flex', alignItems: 'center', gap: 10,
-    padding: '7px 0', borderBottom: '1px solid rgba(148,163,184,0.06)',
-    cursor: 'pointer',
-  },
-  rankNum: { width: 16, color: '#64748b', fontSize: 12, textAlign: 'right' },
-  rankDot: { width: 8, height: 8, borderRadius: '50%', flexShrink: 0 },
-  rankName: { flex: 1, color: '#e2e8f0', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  rankScore: { color: '#f1f5f9', fontSize: 13, fontWeight: 700, fontVariantNumeric: 'tabular-nums' },
 };
