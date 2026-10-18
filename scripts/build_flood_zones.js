@@ -1,6 +1,10 @@
 // Pure conversion logic for 国土数値情報 洪水浸水想定区域 GeoJSON features
 // into this app's zone format: { id, name, level, shape }.
 
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
 export function isWithinBbox(lat, lng, bbox) {
   return lat >= bbox.minLat && lat <= bbox.maxLat && lng >= bbox.minLng && lng <= bbox.maxLng;
 }
@@ -33,4 +37,28 @@ export function convertFeatureToZones(feature, featureIndex) {
       },
     }];
   });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const KURUME_BBOX = { minLat: 33.2239595, minLng: 130.3852054, maxLat: 33.3683778, maxLng: 130.7318683 };
+  const RAW_DIRS = [
+    'A31a-25_40_10_GEOJSON/20_想定最大規模',
+    'A31a-25_40_20_GEOJSON/20_想定最大規模',
+  ];
+
+  const zones = [];
+  for (const dir of RAW_DIRS) {
+    for (const filename of fs.readdirSync(dir)) {
+      if (!filename.endsWith('.geojson')) continue;
+      const data = JSON.parse(fs.readFileSync(path.join(dir, filename), 'utf8'));
+      data.features.forEach((feature, featureIndex) => {
+        if (featureIntersectsBbox(feature, KURUME_BBOX)) {
+          zones.push(...convertFeatureToZones(feature, featureIndex));
+        }
+      });
+    }
+  }
+
+  fs.writeFileSync('public/floodZones.json', JSON.stringify(zones));
+  console.log(`Wrote ${zones.length} flood zones to public/floodZones.json`);
 }
