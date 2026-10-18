@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, Polygon, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -59,9 +59,26 @@ function RecenterButton({ position }) {
 export default function HazardMapView() {
   const { position, status, errorMessage, retry } = useGeolocation();
   const [showInfo, setShowInfo] = useState(false);
+  const [floodZones, setFloodZones] = useState([]);
+  const [floodZonesStatus, setFloodZonesStatus] = useState('loading'); // 'loading' | 'done' | 'error'
+
+  useEffect(() => {
+    fetch('/floodZones.json')
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(data => {
+        setFloodZones(data);
+        setFloodZonesStatus('done');
+      })
+      .catch(() => setFloodZonesStatus('error'));
+  }, []);
+
+  const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
   const danger = position
-    ? assessDangerAtPoint(position.lat, position.lng, hazardZones)
+    ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
@@ -113,6 +130,9 @@ export default function HazardMapView() {
       {(status === 'idle' || status === 'locating') && (
         <div style={styles.banner}>現在地を取得中...</div>
       )}
+      {floodZonesStatus === 'error' && (
+        <div style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）</div>
+      )}
 
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }}>
         <TileLayer
@@ -120,7 +140,7 @@ export default function HazardMapView() {
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
-        {hazardZones.map(zone => {
+        {allZones.map(zone => {
           const zoneStyle = LEVEL_STYLE[zone.level];
           const pathOptions = { color: zoneStyle.color, fillOpacity: 0.2 };
           return zone.shape.type === 'circle' ? (
