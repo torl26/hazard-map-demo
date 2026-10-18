@@ -19,13 +19,18 @@ export function convertFeatureToZones(feature, featureIndex) {
   const { A31a_201: code, A31a_202: name, A31a_205: rank } = feature.properties;
   const level = rank >= 3 ? 'danger' : 'caution';
 
-  return getPolygons(feature.geometry).map((rings, ringIndex) => ({
-    id: `flood-${code}-${featureIndex}-${ringIndex}`,
-    name: `${name}(浸水想定区域)`,
-    level,
-    shape: {
-      type: 'polygon',
-      points: rings[0].map(([lng, lat]) => [lat, lng]),
-    },
-  }));
+  // flatMap keeps each polygon's original index as ringIndex even when
+  // an empty polygon is skipped, so ids stay stable.
+  return getPolygons(feature.geometry).flatMap((rings, ringIndex) => {
+    if (!rings || rings.length === 0 || rings[0].length === 0) return [];
+    return [{
+      id: `flood-${code}-${featureIndex}-${ringIndex}`,
+      name: `${name}(浸水想定区域)`,
+      level,
+      shape: {
+        type: 'polygon',
+        points: rings[0].map(([lng, lat]) => [lat, lng]),
+      },
+    }];
+  });
 }

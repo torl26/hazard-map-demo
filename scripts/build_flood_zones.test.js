@@ -19,6 +19,18 @@ describe('isWithinBbox', () => {
 });
 
 describe('featureIntersectsBbox', () => {
+  it('checks every polygon of a MultiPolygon, not just the first', () => {
+    const feature = {
+      geometry: {
+        type: 'MultiPolygon',
+        coordinates: [
+          [[[130.2, 33.2], [130.3, 33.3], [130.3, 33.2], [130.2, 33.2]]], // entirely outside
+          [[[130.05, 33.05], [130.2, 33.2], [130.2, 33.05], [130.05, 33.05]]], // vertex inside
+        ],
+      },
+    };
+    expect(featureIntersectsBbox(feature, BBOX)).toBe(true);
+  });
   it('returns true when at least one vertex is inside the box', () => {
     const feature = { geometry: { type: 'Polygon', coordinates: [[[130.05, 33.05], [130.2, 33.2], [130.2, 33.05]]] } };
     expect(featureIntersectsBbox(feature, BBOX)).toBe(true);
@@ -30,6 +42,14 @@ describe('featureIntersectsBbox', () => {
 });
 
 describe('convertFeatureToZones', () => {
+  it('returns an empty array for a Polygon feature with empty coordinates', () => {
+    const feature = {
+      properties: { A31a_201: '9999990004', A31a_202: 'テスト川4', A31a_205: 3 },
+      geometry: { type: 'Polygon', coordinates: [] },
+    };
+    expect(convertFeatureToZones(feature, 0)).toEqual([]);
+  });
+
   it('converts a Polygon feature with rank >= 3 to a single danger zone, flipping [lng,lat] to [lat,lng]', () => {
     const feature = {
       properties: { A31a_201: '9999990001', A31a_202: 'テスト川', A31a_205: 3 },
