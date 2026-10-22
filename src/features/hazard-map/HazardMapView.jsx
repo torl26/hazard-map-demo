@@ -23,6 +23,16 @@ const LEVEL_STYLE = {
   unknown: { badge: '判定エリア外', color: '#64748b' },
 };
 
+// ゾーンのpathOptionsはレベルごとに固定なので、モジュールスコープで一度だけ生成する。
+// (コンポーネント内でオブジェクトリテラルを毎回作ると、参照が変わるたびにreact-leafletが
+// 全ポリゴンのsetStyleを呼び直してしまうため。約99,457件のゾーンがある状態でGPS位置が
+// 更新されるたびにこれが走ると、1秒間隔程度の更新でも体感できるほど重くなる)
+const ZONE_PATH_OPTIONS = {
+  danger: { color: LEVEL_STYLE.danger.color, fillOpacity: 0.2 },
+  caution: { color: LEVEL_STYLE.caution.color, fillOpacity: 0.2 },
+  unknown: { color: LEVEL_STYLE.unknown.color, fillOpacity: 0.2 },
+};
+
 // 現在地取得前の初期表示用(久留米市中心付近)
 const DEFAULT_CENTER = [33.3192, 130.5083];
 const DEFAULT_ZOOM = 15;
@@ -77,6 +87,25 @@ export default function HazardMapView() {
 
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
+  // ゾーンのオーバーレイ要素はallZonesが変わったとき(=floodZones取得完了時)のみ
+  // 作り直す。positionはここに含めない — GPS位置更新のたびに約99,457件の
+  // <Circle>/<Polygon>要素を再生成しないため。
+  const zoneOverlays = useMemo(() => {
+    return allZones.map(zone => {
+      const pathOptions = ZONE_PATH_OPTIONS[zone.level];
+      return zone.shape.type === 'circle' ? (
+        <Circle
+          key={zone.id}
+          center={zone.shape.center}
+          radius={zone.shape.radiusM}
+          pathOptions={pathOptions}
+        />
+      ) : (
+        <Polygon key={zone.id} positions={zone.shape.points} pathOptions={pathOptions} />
+      );
+    });
+  }, [allZones]);
+
   const danger = position
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
@@ -109,13 +138,18 @@ export default function HazardMapView() {
             地図上の色分けの意味:
           </p>
           <ul style={styles.infoList}>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 浸水・氾濫などの想定区域内</li>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 想定区域の周辺</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 想定浸水深3m以上の区域内</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 想定浸水深3m未満の区域内</li>
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 想定区域外、または現在地を未取得</li>
           </ul>
           <p style={styles.infoNote}>
-            ※ 表示されている危険エリアは、動作確認用の架空のテストデータです。
-            実際の河川水位・気象警報などとは連携していません。
+            ※ 表示されている危険エリアのうち大部分は、国土数値情報（国土交通省の
+            公開データ）による久留米市周辺の河川の洪水浸水想定区域です。ただし
+            久留米市最大の水害リスクである筑後川本流のデータは含まれていません。
+            ごく一部（円形のエリアなど）は動作確認用の架空のテストデータです。
+            また危険/注意の判定は浸水深ランクによる簡易な割り当てであり、実際の
+            避難判断に使える精度の危険度評価ではありません。実際の河川水位・
+            気象警報などとは連携していません。
           </p>
           <button style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
@@ -137,23 +171,10 @@ export default function HazardMapView() {
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
         />
 
-        {allZones.map(zone => {
-          const zoneStyle = LEVEL_STYLE[zone.level];
-          const pathOptions = { color: zoneStyle.color, fillOpacity: 0.2 };
-          return zone.shape.type === 'circle' ? (
-            <Circle
-              key={zone.id}
-              center={zone.shape.center}
-              radius={zone.shape.radiusM}
-              pathOptions={pathOptions}
-            />
-          ) : (
-            <Polygon key={zone.id} positions={zone.shape.points} pathOptions={pathOptions} />
-          );
-        })}
+        {zoneOverlays}
 
         {position && <Marker position={[position.lat, position.lng]} />}
         <AutoCenterOnce position={position} />
