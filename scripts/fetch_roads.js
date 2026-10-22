@@ -31,23 +31,39 @@ const HIGHWAY_TYPES = [
   'primary_link', 'secondary_link', 'tertiary_link',
 ];
 
+// Parses the attribute="value" pairs out of an XML opening tag's inner
+// content (the text between the tag name and its closing `>` or `/>`).
+// Order-independent, so it doesn't assume e.g. `id` comes before `lat`.
+function extractAttrs(tagContent) {
+  const attrs = {};
+  const attrRegex = /(\w+)="([^"]*)"/g;
+  let match;
+  while ((match = attrRegex.exec(tagContent))) {
+    attrs[match[1]] = match[2];
+  }
+  return attrs;
+}
+
 export function parseOsmXml(xmlText) {
   const nodes = [];
-  const nodeRegex = /<node\s+id="([^"]+)"\s+lat="([^"]+)"\s+lon="([^"]+)"[^>]*\/>/g;
+  // Matches the opening tag only (`<node ...>` or `<node .../>`), so this
+  // also covers nodes that carry child <tag> elements and aren't self-closing.
+  const nodeRegex = /<node\b([^>]*)>/g;
   for (const match of xmlText.matchAll(nodeRegex)) {
-    const [, id, lat, lon] = match;
-    nodes.push({ id, lat: parseFloat(lat), lng: parseFloat(lon) });
+    const attrs = extractAttrs(match[1]);
+    nodes.push({ id: attrs.id, lat: parseFloat(attrs.lat), lng: parseFloat(attrs.lon) });
   }
 
   const ways = [];
-  const wayRegex = /<way\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/way>/g;
+  const wayRegex = /<way\b([^>]*)>([\s\S]*?)<\/way>/g;
   for (const match of xmlText.matchAll(wayRegex)) {
-    const [, id, body] = match;
-    const nodeRefs = [...body.matchAll(/<nd\s+ref="([^"]+)"\s*\/>/g)].map((m) => m[1]);
-    const highwayMatch = body.match(/<tag\s+k="highway"\s+v="([^"]+)"\s*\/?>/);
-    const highway = highwayMatch ? highwayMatch[1] : null;
+    const attrs = extractAttrs(match[1]);
+    const body = match[2];
+    const nodeRefs = [...body.matchAll(/<nd\b([^>]*)\/?>/g)].map((m) => extractAttrs(m[1]).ref);
+    const tags = [...body.matchAll(/<tag\b([^>]*)\/?>/g)].map((m) => extractAttrs(m[1]));
+    const highway = tags.find((tag) => tag.k === 'highway')?.v ?? null;
     if (highway && HIGHWAY_TYPES.includes(highway)) {
-      ways.push({ id, nodeRefs, highway });
+      ways.push({ id: attrs.id, nodeRefs, highway });
     }
   }
 

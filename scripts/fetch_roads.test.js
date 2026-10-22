@@ -39,6 +39,22 @@ describe('parseOsmXml', () => {
       { id: '10', nodeRefs: ['1', '2'], highway: 'residential' },
     ]);
   });
+
+  it('extracts id/lat/lon from a real-API-style node with unrelated attributes between them', () => {
+    const xml = `<osm>
+      <node id="21487242" visible="true" version="16" changeset="12345" timestamp="2020-01-01T00:00:00Z" user="someone" uid="1" lat="33.30" lon="130.50"/>
+    </osm>`;
+    const result = parseOsmXml(xml);
+    expect(result.nodes).toEqual([{ id: '21487242', lat: 33.30, lng: 130.50 }]);
+  });
+
+  it('extracts a non-self-closing node that carries a child <tag> element', () => {
+    const xml = `<osm>
+      <node id="5" lat="33.33" lon="130.53"><tag k="highway" v="traffic_signals"/></node>
+    </osm>`;
+    const result = parseOsmXml(xml);
+    expect(result.nodes).toEqual([{ id: '5', lat: 33.33, lng: 130.53 }]);
+  });
 });
 
 describe('mergeOsmTiles', () => {
