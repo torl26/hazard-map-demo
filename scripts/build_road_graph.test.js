@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildRoadGraph } from './build_road_graph.js';
+import { buildRoadGraph, haversineDistanceM } from './build_road_graph.js';
 
 describe('buildRoadGraph', () => {
   it('keeps way endpoints and shared nodes as graph nodes, and emits bidirectional edges with summed distances', () => {
@@ -25,5 +25,35 @@ describe('buildRoadGraph', () => {
     const edge21 = graph.edges.find(e => e.from === '2' && e.to === '1');
     expect(edge12.distanceM).toBeCloseTo(edge21.distanceM, 5);
     expect(edge12.distanceM).toBeGreaterThan(0);
+  });
+
+  it('collapses a genuinely intermediate node into a single edge whose distance sums the sub-segments', () => {
+    // way 20: a-b-c, straight line but b is NOT shared with any other way
+    // and is NOT a way endpoint, so it must be collapsed away.
+    const osmData = {
+      nodes: [
+        { id: 'a', lat: 33.30, lng: 130.50 },
+        { id: 'b', lat: 33.301, lng: 130.5005 },
+        { id: 'c', lat: 33.302, lng: 130.50 },
+      ],
+      ways: [
+        { id: '20', nodeRefs: ['a', 'b', 'c'], highway: 'residential' },
+      ],
+    };
+    const graph = buildRoadGraph(osmData);
+
+    const nodeIds = graph.nodes.map(n => n.id).sort();
+    expect(nodeIds).toEqual(['a', 'c']);
+
+    const expectedDistanceM =
+      haversineDistanceM(33.30, 130.50, 33.301, 130.5005) +
+      haversineDistanceM(33.301, 130.5005, 33.302, 130.50);
+
+    const edgeAC = graph.edges.find(e => e.from === 'a' && e.to === 'c');
+    expect(edgeAC).toBeDefined();
+    expect(edgeAC.distanceM).toBeCloseTo(expectedDistanceM, 9);
+
+    const directDistanceM = haversineDistanceM(33.30, 130.50, 33.302, 130.50);
+    expect(edgeAC.distanceM).toBeGreaterThan(directDistanceM);
   });
 });
