@@ -8,7 +8,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useGeolocation } from './useGeolocation.js';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
-import { findSafeRoute } from './routing.js';
+import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 
 // Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
 // (既知の問題)。明示的にimportした画像を割り当てて回避する。
@@ -39,9 +39,10 @@ const DEFAULT_CENTER = [33.3192, 130.5083];
 const DEFAULT_ZOOM = 15;
 
 // 避難所ルートの再計算をスキップする移動量のしきい値(メートル)。GPS位置はごく
-// 小刻みにも更新されるため、毎回ダイクストラ法(道路グラフ全体、約87,648エッジ)を
-// 回すとモバイル端末でもたつく恐れがある。前回ルートを計算した地点からこの距離
-// 未満しか動いていなければ、既存のルートをそのまま使い回す。
+// 小刻みにも更新されるため、そのたびにダイクストラ法(道路グラフ全体、約87,648エッジ)を
+// 回すのは無駄が大きい。前回ルートを計算した地点からこの距離未満しか動いていなければ、
+// 既存のルートをそのまま使い回す。(危険エリアによる通行可否の判定という重い前処理は
+// buildSafeRoutingGraphでデータ取得時に1回だけ行い、ここでの再計算には含まれない。)
 const ROUTE_RECOMPUTE_THRESHOLD_M = 20;
 
 // routing.jsのhaversineDistanceMと同じ式。DOM非依存の純粋関数のみを使う方針
@@ -59,17 +60,13 @@ function haversineDistanceM(lat1, lng1, lat2, lng2) {
 
 // 避難所ルートを再計算すべきかどうかを判定する純粋関数。
 // - まだ一度も計算していない(lastPositionがない)、または
-// - 道路グラフ・避難所・危険エリアのいずれかが(参照として)変わった、または
+// - 前処理済みの経路探索グラフ・避難所のいずれかが(参照として)変わった、または
 // - 前回計算した地点からROUTE_RECOMPUTE_THRESHOLD_M以上動いた
 // 場合にtrueを返す。それ以外(位置がわずかに動いただけ)はfalseを返し、
 // 直前のルートをそのまま使い回せるようにする。
 function shouldRecomputeRoute(last, next) {
   if (!last.position) return true;
-  if (
-    last.roadGraph !== next.roadGraph ||
-    last.shelters !== next.shelters ||
-    last.allZones !== next.allZones
-  ) {
+  if (last.safeGraph !== next.safeGraph || last.shelters !== next.shelters) {
     return true;
   }
   return (
@@ -184,28 +181,43 @@ export default function HazardMapView() {
     : { level: 'unknown', matchedZone: null };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
+  // 危険エリアで塞がれた道路区間を除いた経路探索用グラフ。危険エリアの空間インデックス
+  // 構築・全ノード/全区間の通行可否判定という重い前処理なので、道路グラフ・危険エリアが
+  // 変わったときだけ1回作り直す(GPS位置の更新では作り直さない)。
+  // 実際の浸水想定区域データ(floodZones.json)の取得が完了するまでは作らない。
+  // 読込中・読込失敗のときにテストデータだけで照合したルートを「安全なルート」として
+  // 表示してしまわないようにするため。
+  const safeGraph = useMemo(() => {
+    if (floodZonesStatus !== 'done' || roadGraph.nodes.length === 0) return null;
+    return buildSafeRoutingGraph(roadGraph, allZones);
+  }, [roadGraph, allZones, floodZonesStatus]);
+
   // 避難所ルートはuseStateで保持し、GPS位置が更新されるたびに無条件で
   // ダイクストラ法(道路グラフ全体、約87,648エッジ)を再実行することは避ける。
   // shouldRecomputeRoute()が「十分動いた」「データが変わった」と判定したときのみ
   // 再計算し、それ以外は直前のルートをそのまま表示し続ける。
   const [safeRoute, setSafeRoute] = useState(null);
-  const lastRouteInputsRef = useRef({ position: null, roadGraph: null, shelters: null, allZones: null });
+  const lastRouteInputsRef = useRef({ position: null, safeGraph: null, shelters: null });
 
   useEffect(() => {
-    if (!position || roadGraph.nodes.length === 0 || shelters.length === 0) {
-      lastRouteInputsRef.current = { position: null, roadGraph, shelters, allZones };
+    if (!position || !safeGraph || shelters.length === 0) {
+      lastRouteInputsRef.current = { position: null, safeGraph, shelters };
       setSafeRoute(null);
       return;
     }
 
-    const nextInputs = { position, roadGraph, shelters, allZones };
+    const nextInputs = { position, safeGraph, shelters };
     if (!shouldRecomputeRoute(lastRouteInputsRef.current, nextInputs)) {
       return;
     }
 
     lastRouteInputsRef.current = nextInputs;
-    setSafeRoute(findSafeRoute(roadGraph, position.lat, position.lng, shelters, allZones));
-  }, [position, roadGraph, shelters, allZones]);
+    setSafeRoute(findSafeRoute(safeGraph, position.lat, position.lng, shelters));
+  }, [position, safeGraph, shelters]);
+
+  // 描画時にも浸水データ照合済みのグラフがあることを確認する(上のeffectがstateを
+  // 消すまでの1フレームでも、照合されていない古いルートを描かないため)。
+  const displayedRoute = safeGraph ? safeRoute : null;
 
   return (
     <div style={styles.root}>
@@ -261,12 +273,12 @@ export default function HazardMapView() {
         <div style={styles.banner}>現在地を取得中...</div>
       )}
       {floodZonesStatus === 'error' && (
-        <div style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）</div>
+        <div style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）。道路の浸水を確認できないため、避難所ルート機能は利用できません</div>
       )}
       {(roadGraphStatus === 'error' || sheltersStatus === 'error') && (
         <div style={styles.banner}>避難所ルート機能の読込に失敗しました</div>
       )}
-      {roadGraphStatus === 'done' && sheltersStatus === 'done' && position && safeRoute && !safeRoute.shelter && (
+      {floodZonesStatus === 'done' && roadGraphStatus === 'done' && sheltersStatus === 'done' && position && displayedRoute && !displayedRoute.shelter && (
         <div style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
       )}
 
@@ -279,13 +291,13 @@ export default function HazardMapView() {
         {zoneOverlays}
 
         {position && <Marker position={[position.lat, position.lng]} />}
-        {safeRoute?.shelter && (
-          <Marker position={[safeRoute.shelter.lat, safeRoute.shelter.lng]}>
-            <Popup>{safeRoute.shelter.name}</Popup>
+        {displayedRoute?.shelter && (
+          <Marker position={[displayedRoute.shelter.lat, displayedRoute.shelter.lng]}>
+            <Popup>{displayedRoute.shelter.name}</Popup>
           </Marker>
         )}
-        {safeRoute?.route && (
-          <Polyline positions={safeRoute.route.map(p => [p.lat, p.lng])} />
+        {displayedRoute?.route && (
+          <Polyline positions={displayedRoute.route.map(p => [p.lat, p.lng])} />
         )}
         <AutoCenterOnce position={position} />
         <RecenterButton position={position} />

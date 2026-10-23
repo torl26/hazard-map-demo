@@ -76,7 +76,7 @@ src/features/hazard-map/
   dangerAssessment.js                   現在地と危険エリアから危険度を判定する純粋関数
   dangerAssessment.test.js              上記のテスト
   routing.js                             現在地から最寄りの安全な避難所までの経路を求める純粋関数
-                                          (findNearestNode・isEdgeBlocked・findSafeRoute)
+                                          (findNearestNode・isEdgeBlocked・buildSafeRoutingGraph・findSafeRoute)
   routing.test.js                        上記のテスト
 scripts/
   build_flood_zones.js                  国土数値情報の生GeoJSONをfloodZones.jsonに変換するCLIスクリプト
@@ -90,7 +90,7 @@ public/
                                          (約99,457件、アプリ起動時にfetchで取得)
   roadGraph.json                        fetch_roads.js → build_road_graph.jsが生成した久留米市周辺の
                                          道路網グラフ(ノード・エッジ、アプリ起動時にfetchで取得)
-  shelters.json                         fetch_shelters.js → build_shelters.jsが生成した久留米市の
+  shelters.json                         fetch_shelters.js → build_shelters.jsが生成した久留米市周辺の
                                          指定避難所データ(187件、アプリ起動時にfetchで取得)
 ```
 
@@ -129,7 +129,9 @@ public/
     交差点間の道路区間=エッジ(距離付き)のグラフ形式に変換して
     `public/roadGraph.json`を再生成する
 - **`public/shelters.json`(187件、実データ)** — 国土地理院(GSI)が公開する
-  久留米市の指定避難所データ。
+  指定避難所データのうち、久留米市周辺のbbox内にあるもの。bboxは市境と一致しないため、
+  久留米市内の134件に加え、近隣市町(みやき町・広川町・筑後市・鳥栖市・八女市など)の
+  一部の避難所53件も含む。
   - 生成には`scripts/fetch_shelters.js` → `scripts/build_shelters.js`の順で実行する。
     `fetch_shelters.js`がGSIの指定避難所GeoJSONタイルを取得してキャッシュし、
     `build_shelters.js`がそれを`{ id, name, lat, lng }`の形式に変換して
@@ -157,7 +159,11 @@ public/
   タイル提供元の見直し(有料プランや自前ホスティング等)が必要になる可能性がある
 - 避難所ルートの安全判定は、道路区間の両端点と中点の3点のみを危険エリアと
   照合する簡易なものであり、区間の途中(3点以外の箇所)が浸水区域にかかっていても
-  見逃す場合がある。また避難所データには対応災害種別の情報が含まれておらず、
+  見逃す場合がある。現在地(のスナップ先ノード)自体が危険エリア内にある場合は、
+  そこから脱出できるよう、最初の1区間に限って出発ノード自身の危険判定を除外する
+  (その区間の中点・行き先ノードが危険なら通行不能のまま)。実際の浸水想定区域データの
+  読込が完了するまで(または読込に失敗した場合)はルートを表示しない。
+  また避難所データには対応災害種別の情報が含まれておらず、
   選ばれた避難所が実際にその災害(洪水等)に対応しているかは確認していない
 - `public/floodZones.json`(約18MB)はgitリポジトリのサイズを大きく増やす。将来的に
   ホスティング容量やクローン時間が問題になれば、Git LFSや外部ストレージへの移行を
