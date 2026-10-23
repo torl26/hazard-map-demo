@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Circle, Polygon, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, Polygon, Polyline, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
@@ -8,6 +8,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useGeolocation } from './useGeolocation.js';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
+import { findSafeRoute } from './routing.js';
 
 // Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
 // (既知の問題)。明示的にimportした画像を割り当てて回避する。
@@ -85,6 +86,38 @@ export default function HazardMapView() {
       .catch(() => setFloodZonesStatus('error'));
   }, []);
 
+  const [roadGraph, setRoadGraph] = useState({ nodes: [], edges: [] });
+  const [roadGraphStatus, setRoadGraphStatus] = useState('loading'); // 'loading' | 'done' | 'error'
+
+  useEffect(() => {
+    fetch('/roadGraph.json')
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(data => {
+        setRoadGraph(data);
+        setRoadGraphStatus('done');
+      })
+      .catch(() => setRoadGraphStatus('error'));
+  }, []);
+
+  const [shelters, setShelters] = useState([]);
+  const [sheltersStatus, setSheltersStatus] = useState('loading'); // 'loading' | 'done' | 'error'
+
+  useEffect(() => {
+    fetch('/shelters.json')
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(data => {
+        setShelters(data);
+        setSheltersStatus('done');
+      })
+      .catch(() => setSheltersStatus('error'));
+  }, []);
+
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
   // ゾーンのオーバーレイ要素はallZonesが変わったとき(=floodZones取得完了時)のみ
@@ -110,6 +143,13 @@ export default function HazardMapView() {
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
   const dangerStyle = LEVEL_STYLE[danger.level];
+
+  // 現在地・道路グラフ・避難所のいずれかが揃うたびに再計算する(位置更新のたびに
+  // 走るが、ダイクストラ1回分のコストであり、ゾーンのオーバーレイ描画とは異なる)。
+  const safeRoute = useMemo(() => {
+    if (!position || roadGraph.nodes.length === 0 || shelters.length === 0) return null;
+    return findSafeRoute(roadGraph, position.lat, position.lng, shelters, allZones);
+  }, [position, roadGraph, shelters, allZones]);
 
   return (
     <div style={styles.root}>
@@ -167,6 +207,12 @@ export default function HazardMapView() {
       {floodZonesStatus === 'error' && (
         <div style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）</div>
       )}
+      {(roadGraphStatus === 'error' || sheltersStatus === 'error') && (
+        <div style={styles.banner}>避難所ルート機能の読込に失敗しました</div>
+      )}
+      {roadGraphStatus === 'done' && sheltersStatus === 'done' && position && safeRoute && !safeRoute.shelter && (
+        <div style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
+      )}
 
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }}>
         <TileLayer
@@ -177,6 +223,14 @@ export default function HazardMapView() {
         {zoneOverlays}
 
         {position && <Marker position={[position.lat, position.lng]} />}
+        {safeRoute?.shelter && (
+          <Marker position={[safeRoute.shelter.lat, safeRoute.shelter.lng]}>
+            <Popup>{safeRoute.shelter.name}</Popup>
+          </Marker>
+        )}
+        {safeRoute?.route && (
+          <Polyline positions={safeRoute.route.map(p => [p.lat, p.lng])} />
+        )}
         <AutoCenterOnce position={position} />
         <RecenterButton position={position} />
       </MapContainer>

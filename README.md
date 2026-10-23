@@ -21,6 +21,9 @@
   「現在地に戻る」ボタンで手動再センタリング)
 - 位置情報の許可拒否・取得失敗・非対応環境それぞれに応じたエラー表示
   (取得失敗時は再試行ボタン付き)
+- 現在地から最寄りの、安全に到達できる避難所までのルート表示。道路網データ上で
+  浸水区域(danger)にかかる区間を避けてダイクストラ法で最短経路を求め、避難所の
+  ピンと経路の折れ線を地図上に重ねて表示する
 
 ## 技術スタック
 
@@ -72,12 +75,23 @@ src/features/hazard-map/
   hazardZones.test.js                   上記データの形式チェック
   dangerAssessment.js                   現在地と危険エリアから危険度を判定する純粋関数
   dangerAssessment.test.js              上記のテスト
+  routing.js                             現在地から最寄りの安全な避難所までの経路を求める純粋関数
+                                          (findNearestNode・isEdgeBlocked・findSafeRoute)
+  routing.test.js                        上記のテスト
 scripts/
   build_flood_zones.js                  国土数値情報の生GeoJSONをfloodZones.jsonに変換するCLIスクリプト
   build_flood_zones.test.js             上記の変換ロジックのテスト
+  fetch_roads.js                        OpenStreetMap等から久留米市周辺の道路網の生データを取得するCLIスクリプト
+  build_road_graph.js                   上記の生データをroadGraph.jsonに変換するCLIスクリプト
+  fetch_shelters.js                     久留米市の指定避難所データを取得するCLIスクリプト
+  build_shelters.js                     上記の生データをshelters.jsonに変換するCLIスクリプト
 public/
   floodZones.json                       build_flood_zones.jsが生成した実際の洪水浸水想定区域データ
                                          (約99,457件、アプリ起動時にfetchで取得)
+  roadGraph.json                        fetch_roads.js → build_road_graph.jsが生成した久留米市周辺の
+                                         道路網グラフ(ノード・エッジ、アプリ起動時にfetchで取得)
+  shelters.json                         fetch_shelters.js → build_shelters.jsが生成した久留米市の
+                                         指定避難所データ(187件、アプリ起動時にfetchで取得)
 ```
 
 ## データ
@@ -105,9 +119,28 @@ public/
 - **`hazardZones.js`(4件、架空のテストデータ)** — 実在の地形と無関係な、動作確認用の
   架空データ。実データ導入前からの名残で、結合対象として残っている
 
-外部のリアルタイム災害データ(河川水位・気象警報)との連携、避難所データ・
-ルート計算は、この基盤ができた後の別サブプロジェクトとして扱う予定で、
-現時点では未実装。
+避難所ルート機能では、さらに以下の2種類のデータを使う。
+
+- **`public/roadGraph.json`(約32,839ノード・87,648エッジ、実データ)** — OpenStreetMap
+  由来の久留米市周辺の道路網をノード・エッジのグラフに変換したもの。
+  - 生成には`scripts/fetch_roads.js` → `scripts/build_road_graph.js`の順で実行する。
+    `fetch_roads.js`がOpenStreetMapのAPIから久留米市周辺のbbox内の道路データを
+    取得してキャッシュし、`build_road_graph.js`がそれを交差点=ノード、
+    交差点間の道路区間=エッジ(距離付き)のグラフ形式に変換して
+    `public/roadGraph.json`を再生成する
+- **`public/shelters.json`(187件、実データ)** — 国土地理院(GSI)が公開する
+  久留米市の指定避難所データ。
+  - 生成には`scripts/fetch_shelters.js` → `scripts/build_shelters.js`の順で実行する。
+    `fetch_shelters.js`がGSIの指定避難所GeoJSONタイルを取得してキャッシュし、
+    `build_shelters.js`がそれを`{ id, name, lat, lng }`の形式に変換して
+    `public/shelters.json`を再生成する
+
+これらを使い、現在地から最寄りの、安全に到達できる避難所までのルートを
+地図上に表示する。道路網上で危険エリア(danger)にかかる区間を除いたグラフで
+ダイクストラ法により最短経路を求める、という設計。
+
+外部のリアルタイム災害データ(河川水位・気象警報)との連携は、この基盤ができた
+後の別サブプロジェクトとして扱う予定で、現時点では未実装。
 
 ## 既知の制限・今後の課題
 
@@ -122,6 +155,10 @@ public/
 - OpenStreetMapの標準タイルサーバーは個人・低頻度の利用を想定した無料サービスで、
   高頻度・商用規模のアクセスには適さない。実際に住民向けに公開する段階では
   タイル提供元の見直し(有料プランや自前ホスティング等)が必要になる可能性がある
+- 避難所ルートの安全判定は、道路区間の両端点と中点の3点のみを危険エリアと
+  照合する簡易なものであり、区間の途中(3点以外の箇所)が浸水区域にかかっていても
+  見逃す場合がある。また避難所データには対応災害種別の情報が含まれておらず、
+  選ばれた避難所が実際にその災害(洪水等)に対応しているかは確認していない
 - `public/floodZones.json`(約18MB)はgitリポジトリのサイズを大きく増やす。将来的に
   ホスティング容量やクローン時間が問題になれば、Git LFSや外部ストレージへの移行を
   検討する余地がある
