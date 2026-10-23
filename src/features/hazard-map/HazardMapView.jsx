@@ -38,6 +38,46 @@ const ZONE_PATH_OPTIONS = {
 const DEFAULT_CENTER = [33.3192, 130.5083];
 const DEFAULT_ZOOM = 15;
 
+// 避難所ルートの再計算をスキップする移動量のしきい値(メートル)。GPS位置はごく
+// 小刻みにも更新されるため、毎回ダイクストラ法(道路グラフ全体、約87,648エッジ)を
+// 回すとモバイル端末でもたつく恐れがある。前回ルートを計算した地点からこの距離
+// 未満しか動いていなければ、既存のルートをそのまま使い回す。
+const ROUTE_RECOMPUTE_THRESHOLD_M = 20;
+
+// routing.jsのhaversineDistanceMと同じ式。DOM非依存の純粋関数のみを使う方針
+// (このファイル内で完結させるため、既存の慣習どおりファイルごとに複製する)。
+function haversineDistanceM(lat1, lng1, lat2, lng2) {
+  const toRad = deg => (deg * Math.PI) / 180;
+  const earthRadiusM = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * earthRadiusM * Math.asin(Math.sqrt(a));
+}
+
+// 避難所ルートを再計算すべきかどうかを判定する純粋関数。
+// - まだ一度も計算していない(lastPositionがない)、または
+// - 道路グラフ・避難所・危険エリアのいずれかが(参照として)変わった、または
+// - 前回計算した地点からROUTE_RECOMPUTE_THRESHOLD_M以上動いた
+// 場合にtrueを返す。それ以外(位置がわずかに動いただけ)はfalseを返し、
+// 直前のルートをそのまま使い回せるようにする。
+function shouldRecomputeRoute(last, next) {
+  if (!last.position) return true;
+  if (
+    last.roadGraph !== next.roadGraph ||
+    last.shelters !== next.shelters ||
+    last.allZones !== next.allZones
+  ) {
+    return true;
+  }
+  return (
+    haversineDistanceM(last.position.lat, last.position.lng, next.position.lat, next.position.lng) >=
+    ROUTE_RECOMPUTE_THRESHOLD_M
+  );
+}
+
 // 初回の位置取得時に一度だけ地図を現在地へ寄せる。以降はユーザーの操作を優先し、
 // 自動では動かさない(「現在地に戻る」ボタンで手動再センタリングする)。
 function AutoCenterOnce({ position }) {
@@ -144,11 +184,27 @@ export default function HazardMapView() {
     : { level: 'unknown', matchedZone: null };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
-  // 現在地・道路グラフ・避難所のいずれかが揃うたびに再計算する(位置更新のたびに
-  // 走るが、ダイクストラ1回分のコストであり、ゾーンのオーバーレイ描画とは異なる)。
-  const safeRoute = useMemo(() => {
-    if (!position || roadGraph.nodes.length === 0 || shelters.length === 0) return null;
-    return findSafeRoute(roadGraph, position.lat, position.lng, shelters, allZones);
+  // 避難所ルートはuseStateで保持し、GPS位置が更新されるたびに無条件で
+  // ダイクストラ法(道路グラフ全体、約87,648エッジ)を再実行することは避ける。
+  // shouldRecomputeRoute()が「十分動いた」「データが変わった」と判定したときのみ
+  // 再計算し、それ以外は直前のルートをそのまま表示し続ける。
+  const [safeRoute, setSafeRoute] = useState(null);
+  const lastRouteInputsRef = useRef({ position: null, roadGraph: null, shelters: null, allZones: null });
+
+  useEffect(() => {
+    if (!position || roadGraph.nodes.length === 0 || shelters.length === 0) {
+      lastRouteInputsRef.current = { position: null, roadGraph, shelters, allZones };
+      setSafeRoute(null);
+      return;
+    }
+
+    const nextInputs = { position, roadGraph, shelters, allZones };
+    if (!shouldRecomputeRoute(lastRouteInputsRef.current, nextInputs)) {
+      return;
+    }
+
+    lastRouteInputsRef.current = nextInputs;
+    setSafeRoute(findSafeRoute(roadGraph, position.lat, position.lng, shelters, allZones));
   }, [position, roadGraph, shelters, allZones]);
 
   return (
