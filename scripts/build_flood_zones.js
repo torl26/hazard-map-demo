@@ -44,13 +44,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const RAW_DIRS = [
     'A31a-25_40_10_GEOJSON/20_想定最大規模',
     'A31a-25_40_20_GEOJSON/20_想定最大規模',
+    'A31a-23_89_10_GEOJSON/20_想定最大規模',
   ];
 
+  // 国管理河川(洪水予報河川)は都道府県分のファイルと地方整備局分のファイルの
+  // 両方に同じ河川コードで収録されている場合があるため、河川コード単位で
+  // 重複を除く(先に処理したディレクトリのデータを優先する)。
+  const seenRiverCodes = new Set();
   const zones = [];
   for (const dir of RAW_DIRS) {
     for (const filename of fs.readdirSync(dir)) {
       if (!filename.endsWith('.geojson')) continue;
       const data = JSON.parse(fs.readFileSync(path.join(dir, filename), 'utf8'));
+      const riverCode = data.features[0]?.properties.A31a_201;
+      if (seenRiverCodes.has(riverCode)) continue;
+      seenRiverCodes.add(riverCode);
       data.features.forEach((feature, featureIndex) => {
         if (featureIntersectsBbox(feature, KURUME_BBOX)) {
           zones.push(...convertFeatureToZones(feature, featureIndex));
