@@ -16,7 +16,10 @@
 - ブラウザのGeolocation API(`watchPosition`)による現在地のリアルタイム追跡、
   地図上への現在地マーカー表示
 - 現在地と危険エリア(円・多角形)を照合し、その場の危険度を
-  「危険/注意/判定エリア外」の3段階でバッジ表示
+  「危険/注意/判定エリア外」の3段階でバッジ表示(判定自体は全件データが対象)
+- 危険エリアの地図上への描画は、現在表示中の範囲(+余白)に重なるものだけに絞り込む。
+  約14.7万件を常に全部描画しようとするとブラウザが応答不能になるため、
+  パン・ズームのたびに表示範囲を取り直して絞り込みをやり直す
 - 初回位置取得時に地図を現在地へ自動センタリング(以降はユーザー操作を優先し、
   「現在地に戻る」ボタンで手動再センタリング)
 - 位置情報の許可拒否・取得失敗・非対応環境それぞれに応じたエラー表示
@@ -52,7 +55,8 @@ npm test
 ```
 
 `dangerAssessment.js`(円・多角形の判定ロジック)、`hazardZones.js`(固定データの
-形式チェック)、`routing.js`(避難所ルート探索の各関数)、`useGeolocation.js`の2つの
+形式チェック)、`zoneBbox.js`(バウンディングボックス計算・矩形重なり判定)、
+`routing.js`(避難所ルート探索の各関数)、`useGeolocation.js`の2つの
 純粋ヘルパー関数(`isGeolocationSupported`・`describeGeolocationError`)、および
 `scripts/`配下の生データ変換ロジック(`build_flood_zones.js`・`fetch_roads.js`・
 `build_road_graph.js`・`build_shelters.js`)を対象にした単体テスト。フック本体
@@ -77,6 +81,9 @@ src/features/hazard-map/
   hazardZones.test.js                   上記データの形式チェック
   dangerAssessment.js                   現在地と危険エリアから危険度を判定する純粋関数
   dangerAssessment.test.js              上記のテスト
+  zoneBbox.js                           危険エリアのバウンディングボックス計算・矩形重なり判定
+                                         (zoneBbox・bboxesOverlap・zonesIntersectingBounds)
+  zoneBbox.test.js                      上記のテスト
   routing.js                            現在地から最寄りの安全な避難所までの経路を求める純粋関数
                                          (findNearestNode・isEdgeBlocked・buildSafeRoutingGraph・findSafeRoute)
   routing.test.js                       上記のテスト
