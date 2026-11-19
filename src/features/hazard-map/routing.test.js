@@ -86,6 +86,54 @@ describe('isEdgeBlocked', () => {
     };
     expect(isEdgeBlocked(a, b, [slice])).toBe(true);
   });
+
+  describe('large polygon (辺の空間インデックスを使う経路)', () => {
+    // 頂点を末尾に複製して、辺の空間インデックスを作る閾値(256)を超えさせる。
+    // 複製した点は長さ0の辺になるだけで、多角形の形状自体は変わらないため、
+    // 総当たり実装(閾値未満)と同じ結果になるはずである。
+    function withPaddedVertices(points, minCount) {
+      const padded = [...points];
+      while (padded.length < minCount) padded.push(points[points.length - 1]);
+      return padded;
+    }
+
+    const slicePoints = [
+      [33.3005, 130.4995],
+      [33.3015, 130.4995],
+      [33.3015, 130.5005],
+      [33.3005, 130.5005],
+    ];
+    const smallSlice = { id: 'small', name: 'small', level: 'danger', shape: { type: 'polygon', points: slicePoints } };
+    const largeSlice = {
+      id: 'large',
+      name: 'large',
+      level: 'danger',
+      shape: { type: 'polygon', points: withPaddedVertices(slicePoints, 300) },
+    };
+
+    it('matches the brute-force result for a point inside the polygon', () => {
+      const index = buildDangerZoneIndex([largeSlice]);
+      expect(isPointInDangerZone(33.301, 130.500, index)).toBe(true);
+    });
+
+    it('matches the brute-force result for a point outside the polygon', () => {
+      const index = buildDangerZoneIndex([largeSlice]);
+      expect(isPointInDangerZone(33.350, 130.500, index)).toBe(false);
+    });
+
+    it('detects the same mid-segment slice as the small (brute-force) polygon', () => {
+      const a = { id: 'a', lat: 33.300, lng: 130.500 };
+      const b = { id: 'b', lat: 33.304, lng: 130.500 };
+      expect(isEdgeBlocked(a, b, [largeSlice])).toBe(isEdgeBlocked(a, b, [smallSlice]));
+      expect(isEdgeBlocked(a, b, [largeSlice])).toBe(true);
+    });
+
+    it('does not falsely block a segment that passes nowhere near the polygon', () => {
+      const a = { id: 'a', lat: 33.400, lng: 130.600 };
+      const b = { id: 'b', lat: 33.401, lng: 130.601 };
+      expect(isEdgeBlocked(a, b, [largeSlice])).toBe(false);
+    });
+  });
 });
 
 describe('buildDangerZoneIndex / isPointInDangerZone', () => {
