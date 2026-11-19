@@ -63,6 +63,29 @@ describe('isEdgeBlocked', () => {
     const b = { id: 'b', lat: 33.40, lng: 130.60 };
     expect(isEdgeBlocked(a, b, [circleZone('c', 33.30, 130.50, 50, 'caution')])).toBe(false);
   });
+
+  it('detects a danger zone that slices through the segment without touching either endpoint or the midpoint', () => {
+    // 区間: (33.300,130.500) -> (33.304,130.500)。中点は(33.302,130.500)。
+    // 危険エリアは区間の1/4付近(33.301,130.500)だけにかかる狭い多角形で、
+    // 両端点・中点のいずれも含まない。
+    const a = { id: 'a', lat: 33.300, lng: 130.500 };
+    const b = { id: 'b', lat: 33.304, lng: 130.500 };
+    const slice = {
+      id: 'slice',
+      name: 'slice',
+      level: 'danger',
+      shape: {
+        type: 'polygon',
+        points: [
+          [33.3005, 130.4995],
+          [33.3015, 130.4995],
+          [33.3015, 130.5005],
+          [33.3005, 130.5005],
+        ],
+      },
+    };
+    expect(isEdgeBlocked(a, b, [slice])).toBe(true);
+  });
 });
 
 describe('buildDangerZoneIndex / isPointInDangerZone', () => {
@@ -190,6 +213,30 @@ describe('findSafeRoute', () => {
 
     it('takes the longer clear detour when a node on the short path is dangerous', () => {
       const result = route([circleZone('nodeA', 33.309, 130.500, 50)], shelterAtT, 33.300, 130.500, detourGraph);
+      expect(result.route).toEqual(coordsOf(['S', 'B', 'C', 'T']));
+      expect(result.distanceM).toBe(4000);
+    });
+
+    it('takes the longer clear detour when the short path is sliced by a zone that misses both endpoints and the midpoint', () => {
+      // S-A区間(33.300,130.500)-(33.309,130.500)の1/4付近だけにかかる狭い多角形。
+      // 両端点(S,A)・中点(約33.3045)のいずれも含まないため、旧来の3点チェックでは
+      // 見逃していたケース。
+      const sliceZone = {
+        id: 'slice',
+        name: 'slice',
+        level: 'danger',
+        shape: {
+          type: 'polygon',
+          points: [
+            [33.3015, 130.4995],
+            [33.3025, 130.4995],
+            [33.3025, 130.5005],
+            [33.3015, 130.5005],
+          ],
+        },
+      };
+      const result = route([sliceZone], shelterAtT, 33.300, 130.500, detourGraph);
+      expect(result.shelter.id).toBe('st');
       expect(result.route).toEqual(coordsOf(['S', 'B', 'C', 'T']));
       expect(result.distanceM).toBe(4000);
     });

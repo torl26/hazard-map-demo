@@ -5,7 +5,8 @@
 //   1. buildSafeRoutingGraph(roadGraph, dangerZones)
 //      — 道路グラフ・危険エリアの組ごとに1回だけ実行する重い前処理。
 //        危険エリアの空間インデックスを作り、各ノード・各道路区間の通行可否を判定して
-//        隣接リストを作る(実データで数百ms程度)。
+//        隣接リストを作る(実データで約3.4秒程度。巨大なポリゴンの全走査が主な要因で、
+//        README「既知の制限・今後の課題」に詳細)。
 //   2. findSafeRoute(safeGraph, startLat, startLng, shelters)
 //      — 現在地が変わるたびに実行する軽い処理(スナップ+ダイクストラ法1回+避難所選択)。
 
@@ -104,35 +105,175 @@ export function buildDangerZoneIndex(zones) {
 
 // 指定地点がインデックス内のいずれかのdangerエリアに含まれるか。
 export function isPointInDangerZone(lat, lng, dangerIndex) {
+  return zonesContainingPoint(lat, lng, dangerIndex).size > 0;
+}
+
+// 指定地点を含む'danger'レベルのエリアの集合を返す(空集合ならどのエリアにも含まれない)。
+function zonesContainingPoint(lat, lng, dangerIndex) {
+  const result = new Set();
   const bucket = dangerIndex.cells.get(
     cellKey(Math.floor(lat / DANGER_INDEX_CELL_DEG), Math.floor(lng / DANGER_INDEX_CELL_DEG))
   );
-  if (!bucket) return false;
+  if (!bucket) return result;
   for (const { zone, bbox } of bucket) {
     if (lat < bbox.minLat || lat > bbox.maxLat || lng < bbox.minLng || lng > bbox.maxLng) continue;
     const hit =
       zone.shape.type === 'circle'
         ? isPointInCircle(lat, lng, zone.shape.center, zone.shape.radiusM)
         : isPointInPolygon(lat, lng, zone.shape.points);
-    if (hit) return true;
+    if (hit) result.add(zone);
+  }
+  return result;
+}
+
+// 区間(線分)のバウンディングボックスが重なるグリッドセルを調べ、重なる可能性のある
+// 'danger'レベルのエリアの候補(重複なし)を返す。厳密な交差判定はsegmentIntersectsZoneで行う。
+function candidateZonesForSegment(dangerIndex, latA, lngA, latB, lngB) {
+  const minLat = Math.min(latA, latB);
+  const maxLat = Math.max(latA, latB);
+  const minLng = Math.min(lngA, lngB);
+  const maxLng = Math.max(lngA, lngB);
+  const minLatCell = Math.floor(minLat / DANGER_INDEX_CELL_DEG);
+  const maxLatCell = Math.floor(maxLat / DANGER_INDEX_CELL_DEG);
+  const minLngCell = Math.floor(minLng / DANGER_INDEX_CELL_DEG);
+  const maxLngCell = Math.floor(maxLng / DANGER_INDEX_CELL_DEG);
+  const seen = new Set();
+  const zones = [];
+  for (let latCell = minLatCell; latCell <= maxLatCell; latCell++) {
+    for (let lngCell = minLngCell; lngCell <= maxLngCell; lngCell++) {
+      const bucket = dangerIndex.cells.get(cellKey(latCell, lngCell));
+      if (!bucket) continue;
+      for (const { zone } of bucket) {
+        if (seen.has(zone)) continue;
+        seen.add(zone);
+        zones.push(zone);
+      }
+    }
+  }
+  return zones;
+}
+
+// 緯度経度を、refLatを基準にしたローカル平面座標(メートル)に変換する。
+// 交差判定(向き比較)には緯度経度をそのまま使えるが、距離計算(円との判定)には使えないため、
+// 円判定専用にこの近似変換を使う。zoneBboxと同じ近似(緯度1度=METERS_PER_DEG_LAT)。
+function toLocalMeters(lat, lng, refLat) {
+  return {
+    x: lng * METERS_PER_DEG_LAT * Math.max(Math.cos(toRad(refLat)), 1e-6),
+    y: lat * METERS_PER_DEG_LAT,
+  };
+}
+
+// 点pから線分abへの最短距離(メートル)。a, b, pはいずれも{x, y}のローカル平面座標。
+function pointToSegmentDistanceM(p, a, b) {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lengthSq = abx * abx + aby * aby;
+  let t = lengthSq === 0 ? 0 : ((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSq;
+  t = Math.max(0, Math.min(1, t));
+  const closestX = a.x + t * abx;
+  const closestY = a.y + t * aby;
+  return Math.hypot(p.x - closestX, p.y - closestY);
+}
+
+// 線分(nodeA-nodeB)が円形の危険エリアと交差するか(円の内側に入るか)。
+// 平面近似(toLocalMeters)による距離計算なので、端点が円の境界ぎりぎりにある場合、
+// dangerAssessment.jsのisPointInCircle(正確なHaversine距離)とはわずかに結果が
+// ずれる可能性がある(zonesContainingPointはisPointInCircleを使うため)。実データの
+// 規模・円エリアの大きさでは無視できる差だが、境界上の挙動を厳密に揃える必要が
+// 出てきた場合は見直しの余地がある。
+function segmentIntersectsCircle(latA, lngA, latB, lngB, centerLat, centerLng, radiusM) {
+  const a = toLocalMeters(latA, lngA, centerLat);
+  const b = toLocalMeters(latB, lngB, centerLat);
+  const center = toLocalMeters(centerLat, centerLng, centerLat);
+  return pointToSegmentDistanceM(center, a, b) <= radiusM;
+}
+
+// 2次元での向き(outer product of (q-p) と (r-p))の符号。緯度経度をそのまま座標として使っても、
+// ローカル平面座標への変換は軸ごとの正のスケーリングにすぎないため、向きの符号(交差判定)は
+// 変わらない(距離を求める円判定とは異なり、交差判定では変換が不要)。
+function orientation(p, q, r) {
+  const value = (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1]);
+  if (value > 0) return 1;
+  if (value < 0) return -1;
+  return 0;
+}
+
+// rがpq上(一直線上にある前提)の範囲内にあるか。
+function onSegment(p, q, r) {
+  return (
+    Math.min(p[0], q[0]) <= r[0] && r[0] <= Math.max(p[0], q[0]) &&
+    Math.min(p[1], q[1]) <= r[1] && r[1] <= Math.max(p[1], q[1])
+  );
+}
+
+// 線分p1p2と線分p3p4が交差する(端点での接触・一直線上での重なりも含む)か。
+// 各点は[lat, lng]。
+function segmentsIntersect(p1, p2, p3, p4) {
+  const o1 = orientation(p1, p2, p3);
+  const o2 = orientation(p1, p2, p4);
+  const o3 = orientation(p3, p4, p1);
+  const o4 = orientation(p3, p4, p2);
+
+  if (o1 !== o2 && o3 !== o4) return true;
+
+  if (o1 === 0 && onSegment(p1, p2, p3)) return true;
+  if (o2 === 0 && onSegment(p1, p2, p4)) return true;
+  if (o3 === 0 && onSegment(p3, p4, p1)) return true;
+  if (o4 === 0 && onSegment(p3, p4, p2)) return true;
+
+  return false;
+}
+
+// 線分(latA,lngA)-(latB,lngB)が多角形の境界のいずれかの辺と交差するか。
+// 国管理河川のような数万頂点の巨大な多角形でも、各辺のバウンディングボックスで
+// 明らかに重ならないものを先に弾くことで、無駄な交差判定(向きの計算)を避ける。
+function segmentIntersectsPolygonBoundary(latA, lngA, latB, lngB, points) {
+  const segMinLat = Math.min(latA, latB);
+  const segMaxLat = Math.max(latA, latB);
+  const segMinLng = Math.min(lngA, lngB);
+  const segMaxLng = Math.max(lngA, lngB);
+  const p1 = [latA, lngA];
+  const p2 = [latB, lngB];
+  const n = points.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [latI, lngI] = points[i];
+    const [latJ, lngJ] = points[j];
+    if (Math.min(latI, latJ) > segMaxLat || Math.max(latI, latJ) < segMinLat) continue;
+    if (Math.min(lngI, lngJ) > segMaxLng || Math.max(lngI, lngJ) < segMinLng) continue;
+    if (segmentsIntersect(p1, p2, points[i], points[j])) return true;
   }
   return false;
 }
 
-function midpointOf(nodeA, nodeB) {
-  return { lat: (nodeA.lat + nodeB.lat) / 2, lng: (nodeA.lng + nodeB.lng) / 2 };
+// 線分が多角形の危険エリアと重なるか。端点のいずれかが多角形内にある場合(通り抜けずに
+// 内部で収まる場合も含む)、または境界のいずれかの辺と交差する場合にtrue。
+function segmentIntersectsPolygon(latA, lngA, latB, lngB, points) {
+  return (
+    isPointInPolygon(latA, lngA, points) ||
+    isPointInPolygon(latB, lngB, points) ||
+    segmentIntersectsPolygonBoundary(latA, lngA, latB, lngB, points)
+  );
 }
 
-// 2点間の区間が危険エリアと重なるかを判定する。
-// 両端点と中点のいずれかが'danger'レベルのエリア内にあればtrue。
+// 線分(nodeA-nodeB)が1つの危険エリア(zone)と重なるかの厳密な判定。
+// 円は中心からの最短距離、多角形は端点の内外判定+境界との交差判定で、区間全体を調べる
+// (従来の「両端点と中点のみ」のサンプリングでは、区間の他の部分だけにかかる危険エリアを
+// 見逃すことがあったため、この厳密な判定に置き換えた)。
+function segmentIntersectsZone(latA, lngA, latB, lngB, zone) {
+  if (zone.shape.type === 'circle') {
+    const [centerLat, centerLng] = zone.shape.center;
+    return segmentIntersectsCircle(latA, lngA, latB, lngB, centerLat, centerLng, zone.shape.radiusM);
+  }
+  return segmentIntersectsPolygon(latA, lngA, latB, lngB, zone.shape.points);
+}
+
+// 2点間の区間が危険エリアと重なるかを判定する(区間全体を対象にした厳密な交差判定)。
 // (単発の判定用。経路探索ではbuildSafeRoutingGraphが同じ判定を空間インデックス経由で
 // まとめて行う。)
 export function isEdgeBlocked(nodeA, nodeB, dangerZones) {
   const dangerIndex = buildDangerZoneIndex(dangerZones);
-  const midpoint = midpointOf(nodeA, nodeB);
-  return [nodeA, nodeB, midpoint].some(point =>
-    isPointInDangerZone(point.lat, point.lng, dangerIndex)
-  );
+  const candidates = candidateZonesForSegment(dangerIndex, nodeA.lat, nodeA.lng, nodeB.lat, nodeB.lng);
+  return candidates.some(zone => segmentIntersectsZone(nodeA.lat, nodeA.lng, nodeB.lat, nodeB.lng, zone));
 }
 
 function undirectedPairKey(a, b) {
@@ -140,23 +281,26 @@ function undirectedPairKey(a, b) {
 }
 
 // 経路探索用の前処理済みグラフを作る(道路グラフ・危険エリアの組ごとに1回だけ実行する)。
-// - 各ノードが危険エリア内かを1回ずつ判定する
-// - 各道路区間の中点が危険エリア内かを、物理的な区間(無向のノード対)ごとに1回だけ判定し、
-//   roadGraph.jsonに含まれる両方向の有向エッジで結果を共有する
-// - 中点・行き先ノードのどちらかが危険な有向エッジは隣接リストから除く。出発元ノードが
-//   危険かどうかは、findSafeRouteが探索時に判定する(現在地のスナップ先ノード自身が
-//   危険エリア内でも、そこから最初の1区間だけは脱出できるようにするため)
-// 結果として、出発ノード以外では isEdgeBlocked と同じ3点チェックになる。
+// - 各ノードについて、それを含む危険エリアの集合を1回ずつ求める(集合が空でなければ危険)
+// - 各道路区間(無向のノード対)が危険エリアと交差するかの厳密な判定を1回だけ行い、
+//   roadGraph.jsonに含まれる両方向の有向エッジで結果を共有する(区間自体は向きに関係ないため)
+// - 有向エッジ(from→to)は、区間が交差する危険エリアのうち、fromノード自身が含まれている
+//   エリアを除いたものが1つでもあれば隣接リストから除く。つまり「現在いる場所が危険エリア内
+//   であること」自体は、そのエリアに限ってはその場からの移動を妨げない(現在地のスナップ先
+//   ノードが危険エリア内でも、そこから脱出できるようにするため)が、区間が他の危険エリアに
+//   かかっていたり、脱出先が別の理由で危険だったりすれば通行不能のままになる。
 export function buildSafeRoutingGraph(graph, dangerZones) {
   const dangerIndex = buildDangerZoneIndex(dangerZones);
   const nodesById = new Map(graph.nodes.map(node => [node.id, node]));
 
-  const nodeInDanger = new Map();
+  const nodeDangerZones = new Map();
   graph.nodes.forEach(node => {
-    nodeInDanger.set(node.id, isPointInDangerZone(node.lat, node.lng, dangerIndex));
+    nodeDangerZones.set(node.id, zonesContainingPoint(node.lat, node.lng, dangerIndex));
   });
+  const nodeInDanger = new Map();
+  nodeDangerZones.forEach((zones, nodeId) => nodeInDanger.set(nodeId, zones.size > 0));
 
-  const midpointInDangerByPair = new Map();
+  const segmentZoneHitsByPair = new Map();
   const adjacency = new Map();
   graph.nodes.forEach(node => adjacency.set(node.id, []));
 
@@ -166,14 +310,16 @@ export function buildSafeRoutingGraph(graph, dangerZones) {
     if (!from || !to) return;
 
     const pairKey = undirectedPairKey(edge.from, edge.to);
-    let midpointInDanger = midpointInDangerByPair.get(pairKey);
-    if (midpointInDanger === undefined) {
-      const midpoint = midpointOf(from, to);
-      midpointInDanger = isPointInDangerZone(midpoint.lat, midpoint.lng, dangerIndex);
-      midpointInDangerByPair.set(pairKey, midpointInDanger);
+    let hits = segmentZoneHitsByPair.get(pairKey);
+    if (hits === undefined) {
+      const candidates = candidateZonesForSegment(dangerIndex, from.lat, from.lng, to.lat, to.lng);
+      hits = candidates.filter(zone => segmentIntersectsZone(from.lat, from.lng, to.lat, to.lng, zone));
+      segmentZoneHitsByPair.set(pairKey, hits);
     }
 
-    if (midpointInDanger || nodeInDanger.get(edge.to)) return;
+    const fromZones = nodeDangerZones.get(edge.from);
+    const blocked = hits.some(zone => !fromZones.has(zone));
+    if (blocked) return;
     adjacency.get(edge.from).push({ to: edge.to, distanceM: edge.distanceM });
   });
 
@@ -234,7 +380,8 @@ class MinHeap {
 
 // 開始ノードから全到達可能ノードへの最短距離・経路を1回のダイクストラ法で求める。
 // 危険エリア内のノードからは先へ進まない。ただし開始ノード自身は例外とし、
-// 開始ノードから出る区間は「中点・行き先ノードが安全か」だけで判定する
+// buildSafeRoutingGraphが構築した隣接リストの通行可否判定(開始ノードが元から
+// 含まれていた危険エリアを除外する仕組み。詳細は同関数のコメントを参照)をそのまま使う
 // (危険な場所にいる人が、そこから脱出する経路を得られるようにするため)。
 function runDijkstra(safeGraph, startNodeId) {
   const { adjacency, nodeInDanger } = safeGraph;
