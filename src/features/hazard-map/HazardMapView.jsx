@@ -26,7 +26,7 @@ const LEVEL_STYLE = {
 
 // ゾーンのpathOptionsはレベルごとに固定なので、モジュールスコープで一度だけ生成する。
 // (コンポーネント内でオブジェクトリテラルを毎回作ると、参照が変わるたびにreact-leafletが
-// 全ポリゴンのsetStyleを呼び直してしまうため。約99,457件のゾーンがある状態でGPS位置が
+// 全ポリゴンのsetStyleを呼び直してしまうため。約14.7万件のゾーンがある状態でGPS位置が
 // 更新されるたびにこれが走ると、1秒間隔程度の更新でも体感できるほど重くなる)
 const ZONE_PATH_OPTIONS = {
   danger: { color: LEVEL_STYLE.danger.color, fillOpacity: 0.2 },
@@ -158,7 +158,7 @@ export default function HazardMapView() {
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
   // ゾーンのオーバーレイ要素はallZonesが変わったとき(=floodZones取得完了時)のみ
-  // 作り直す。positionはここに含めない — GPS位置更新のたびに約99,457件の
+  // 作り直す。positionはここに含めない — GPS位置更新のたびに約14.7万件の
   // <Circle>/<Polygon>要素を再生成しないため。
   const zoneOverlays = useMemo(() => {
     return allZones.map(zone => {
