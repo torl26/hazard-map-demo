@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Circle, Polygon, Polyline, Popup, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
@@ -9,6 +9,7 @@ import { useGeolocation } from './useGeolocation.js';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
+import { zoneBbox, zonesIntersectingBounds } from './zoneBbox.js';
 
 // Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
 // (既知の問題)。明示的にimportした画像を割り当てて回避する。
@@ -26,8 +27,8 @@ const LEVEL_STYLE = {
 
 // ゾーンのpathOptionsはレベルごとに固定なので、モジュールスコープで一度だけ生成する。
 // (コンポーネント内でオブジェクトリテラルを毎回作ると、参照が変わるたびにreact-leafletが
-// 全ポリゴンのsetStyleを呼び直してしまうため。約14.7万件のゾーンがある状態でGPS位置が
-// 更新されるたびにこれが走ると、1秒間隔程度の更新でも体感できるほど重くなる)
+// 描画中の全ポリゴンのsetStyleを呼び直してしまうため。表示範囲で絞り込んだ後でも
+// GPS位置の更新のたびにこれが無駄に走ると体感できるほど重くなりうる)
 const ZONE_PATH_OPTIONS = {
   danger: { color: LEVEL_STYLE.danger.color, fillOpacity: 0.2 },
   caution: { color: LEVEL_STYLE.caution.color, fillOpacity: 0.2 },
@@ -104,6 +105,67 @@ function RecenterButton({ position }) {
   );
 }
 
+function leafletBoundsToBbox(bounds) {
+  return {
+    minLat: bounds.getSouth(),
+    maxLat: bounds.getNorth(),
+    minLng: bounds.getWest(),
+    maxLng: bounds.getEast(),
+  };
+}
+
+// 地図の表示範囲に重なる危険エリアだけを描画する。約14.7万件のゾーンを常に全部
+// Leafletのレイヤーとしてマウントすると、初期表示だけで数十秒かかりブラウザが
+// 応答不能になる(zonesWithBboxの生成自体は高速だが、その後のReact→Leafletの
+// レイヤー構築が遅い)ため、表示範囲外のzoneはそもそも描画対象にしない。
+// パン・ズームのたびに'moveend'/'zoomend'で表示範囲を取り直し、絞り込みをやり直す
+// (危険度判定・経路探索は引き続き全件のallZonesを使うので、この絞り込みは描画だけに
+// 影響する)。
+function ZoneOverlays({ zonesWithBbox }) {
+  const map = useMap();
+  const [bounds, setBounds] = useState(() => leafletBoundsToBbox(map.getBounds()));
+
+  // handlersオブジェクトの参照をmapが変わらない限り安定させる(useMapEventsは
+  // handlersが変わるたびにmap.off→map.onをやり直すため、毎レンダリングで新しい
+  // オブジェクトを渡すとパン・ズームのたびに無駄な再購読が発生してしまう)。
+  const handlers = useMemo(() => {
+    const updateBounds = () => setBounds(leafletBoundsToBbox(map.getBounds()));
+    return { moveend: updateBounds, zoomend: updateBounds };
+  }, [map]);
+  useMapEvents(handlers);
+
+  // 表示範囲のすぐ外にパンしたときに描画が一瞬消えて見えないよう、範囲に余白を持たせる。
+  const paddedBounds = useMemo(() => {
+    const latPad = (bounds.maxLat - bounds.minLat) * 0.5;
+    const lngPad = (bounds.maxLng - bounds.minLng) * 0.5;
+    return {
+      minLat: bounds.minLat - latPad,
+      maxLat: bounds.maxLat + latPad,
+      minLng: bounds.minLng - lngPad,
+      maxLng: bounds.maxLng + lngPad,
+    };
+  }, [bounds]);
+
+  const visibleZones = useMemo(
+    () => zonesIntersectingBounds(zonesWithBbox, paddedBounds),
+    [zonesWithBbox, paddedBounds]
+  );
+
+  return visibleZones.map(zone => {
+    const pathOptions = ZONE_PATH_OPTIONS[zone.level];
+    return zone.shape.type === 'circle' ? (
+      <Circle
+        key={zone.id}
+        center={zone.shape.center}
+        radius={zone.shape.radiusM}
+        pathOptions={pathOptions}
+      />
+    ) : (
+      <Polygon key={zone.id} positions={zone.shape.points} pathOptions={pathOptions} />
+    );
+  });
+}
+
 export default function HazardMapView() {
   const { position, status, errorMessage, retry } = useGeolocation();
   const [showInfo, setShowInfo] = useState(false);
@@ -157,24 +219,14 @@ export default function HazardMapView() {
 
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
-  // ゾーンのオーバーレイ要素はallZonesが変わったとき(=floodZones取得完了時)のみ
-  // 作り直す。positionはここに含めない — GPS位置更新のたびに約14.7万件の
-  // <Circle>/<Polygon>要素を再生成しないため。
-  const zoneOverlays = useMemo(() => {
-    return allZones.map(zone => {
-      const pathOptions = ZONE_PATH_OPTIONS[zone.level];
-      return zone.shape.type === 'circle' ? (
-        <Circle
-          key={zone.id}
-          center={zone.shape.center}
-          radius={zone.shape.radiusM}
-          pathOptions={pathOptions}
-        />
-      ) : (
-        <Polygon key={zone.id} positions={zone.shape.points} pathOptions={pathOptions} />
-      );
-    });
-  }, [allZones]);
+  // 各zoneのバウンディングボックスはallZonesが変わったとき(=floodZones取得完了時)
+  // のみ計算し直す。positionはここに含めない — GPS位置更新のたびに約14.7万件分
+  // 計算し直さないため。実際にどのzoneを描画するか(表示範囲による絞り込み)は
+  // ZoneOverlaysコンポーネント側(地図のpan/zoomに反応する)で行う。
+  const zonesWithBbox = useMemo(
+    () => allZones.map(zone => ({ zone, bbox: zoneBbox(zone) })),
+    [allZones]
+  );
 
   const danger = position
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
@@ -282,13 +334,13 @@ export default function HazardMapView() {
         <div style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
       )}
 
-      <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }}>
+      <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }} preferCanvas>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
         />
 
-        {zoneOverlays}
+        <ZoneOverlays zonesWithBbox={zonesWithBbox} />
 
         {position && <Marker position={[position.lat, position.lng]} />}
         {displayedRoute?.shelter && (

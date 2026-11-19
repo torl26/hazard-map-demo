@@ -12,6 +12,7 @@
 //      — 現在地が変わるたびに実行する軽い処理(スナップ+ダイクストラ法1回+避難所選択)。
 
 import { isPointInCircle, isPointInPolygon } from './dangerAssessment.js';
+import { zoneBbox } from './zoneBbox.js';
 
 const EARTH_RADIUS_M = 6371000;
 const METERS_PER_DEG_LAT = 111320;
@@ -53,24 +54,6 @@ export function findNearestNode(lat, lng, nodes) {
     }
   });
   return nearest;
-}
-
-function zoneBbox(zone) {
-  if (zone.shape.type === 'circle') {
-    const [lat, lng] = zone.shape.center;
-    // 円の外接矩形(度)。Haversineとの誤差を吸収するため少し余裕を持たせる。
-    const dLat = (zone.shape.radiusM / METERS_PER_DEG_LAT) * 1.01;
-    const dLng = dLat / Math.max(Math.cos(toRad(lat)), 1e-6);
-    return { minLat: lat - dLat, maxLat: lat + dLat, minLng: lng - dLng, maxLng: lng + dLng };
-  }
-  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
-  zone.shape.points.forEach(([lat, lng]) => {
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
-    if (lng < minLng) minLng = lng;
-    if (lng > maxLng) maxLng = lng;
-  });
-  return { minLat, maxLat, minLng, maxLng };
 }
 
 function cellKey(latCell, lngCell) {
