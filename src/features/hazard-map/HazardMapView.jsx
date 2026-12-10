@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Circle, CircleMarker, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
-import L from 'leaflet';
+import { MapContainer, TileLayer, Circle, CircleMarker, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
-import markerIcon from 'leaflet/dist/images/marker-icon.png';
-import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useGeolocation } from './useGeolocation.js';
 import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
@@ -12,14 +8,6 @@ import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
 import { groupZonesForRendering } from './zoneRenderGroups.js';
-
-// Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
-// (既知の問題)。明示的にimportした画像を割り当てて回避する。
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -46,6 +34,16 @@ const CURRENT_POSITION_HALO_OPTIONS = {
 };
 const CURRENT_POSITION_DOT_OPTIONS = {
   color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1,
+};
+
+// 避難所マーカー。日本の避難場所標識の配色(緑)に合わせた丸で表示する。
+// 現在地から最寄りの安全な避難所(displayedRoute.shelter)には、現在地マーカーと
+// 同様にハロー(外側のうすい円)を重ねて目立たせる。
+const SHELTER_DOT_OPTIONS = {
+  color: '#ffffff', weight: 2, fillColor: '#16a34a', fillOpacity: 1,
+};
+const SHELTER_HALO_OPTIONS = {
+  color: '#16a34a', weight: 0, fillColor: '#16a34a', fillOpacity: 0.25,
 };
 
 // 現在地取得前の初期表示用(久留米市中心付近)
@@ -364,6 +362,7 @@ export default function HazardMapView() {
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 想定浸水深3m以上の区域内</li>
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 想定浸水深3m未満の区域内</li>
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 想定区域外、または現在地を未取得</li>
+            <li><span style={{ ...styles.infoDot, background: SHELTER_DOT_OPTIONS.fillColor }} />避難所 — 久留米市周辺の指定避難所(緑丸がやや大きいものは現在地から最寄りの安全な避難所)</li>
           </ul>
           <p style={styles.infoNote}>
             ※ 表示されている危険エリアは、国土数値情報（国土交通省の公開データ）
@@ -419,11 +418,27 @@ export default function HazardMapView() {
             />
           </>
         )}
-        {displayedRoute?.shelter && (
-          <Marker position={[displayedRoute.shelter.lat, displayedRoute.shelter.lng]}>
-            <Popup>{displayedRoute.shelter.name}</Popup>
-          </Marker>
-        )}
+        {shelters.map(shelter => {
+          const isNearest = displayedRoute?.shelter?.id === shelter.id;
+          return (
+            <React.Fragment key={shelter.id}>
+              {isNearest && (
+                <CircleMarker
+                  center={[shelter.lat, shelter.lng]}
+                  radius={14}
+                  pathOptions={SHELTER_HALO_OPTIONS}
+                />
+              )}
+              <CircleMarker
+                center={[shelter.lat, shelter.lng]}
+                radius={isNearest ? 9 : 6}
+                pathOptions={SHELTER_DOT_OPTIONS}
+              >
+                <Popup>{shelter.name}{isNearest ? '(現在地から最寄りの安全な避難所)' : ''}</Popup>
+              </CircleMarker>
+            </React.Fragment>
+          );
+        })}
         {displayedRoute?.route && (
           <Polyline positions={displayedRoute.route.map(p => [p.lat, p.lng])} />
         )}

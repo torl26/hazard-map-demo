@@ -4,6 +4,7 @@ const LEVEL_LEGEND = [
   { key: 'danger', label: '危険', color: '#b91c1c', desc: '想定浸水深3m以上の区域内' },
   { key: 'caution', label: '注意', color: '#f97316', desc: '想定浸水深3m未満の区域内' },
   { key: 'unknown', label: '判定エリア外', color: '#94a3b8', desc: '想定区域外、または現在地を未取得' },
+  { key: 'shelter', label: '避難所', color: '#16a34a', desc: '久留米市周辺の指定避難所(大きい緑丸は最寄りの安全な避難所)' },
 ];
 
 const STEPS = [
