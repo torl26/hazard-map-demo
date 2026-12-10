@@ -51,6 +51,19 @@ const CURRENT_POSITION_DOT_OPTIONS = {
 const DEFAULT_CENTER = [33.3192, 130.5083];
 const DEFAULT_ZOOM = 15;
 
+// これより縮小(ズームアウト)できないようにする下限。危険エリアは約14.7万件あり、
+// 広い範囲を表示するズームレベルほど一度に描画するゾーン数が増えて重くなる
+// (ZoneOverlaysの表示範囲フィルタは効くが、フィルタ後の件数自体が増える)ため、
+// 一度に見える範囲を幅6km程度までに抑える。
+const MIN_ZOOM = 14;
+
+// 表示範囲の先読み(事前描画)用の余白の倍率。表示範囲の各辺に対して、この倍率分だけ
+// 外側まであらかじめゾーンを描画しておく(例: 1.0なら表示範囲の上下左右それぞれに
+// 表示範囲と同じ幅/高さの余白を持たせる=合計で縦横とも3倍、面積では約9倍の範囲を
+// 描画対象にする)。MIN_ZOOMで1画面あたりの描画範囲自体に上限を設けているぶん、
+// 余白を大きめに取ってもパン時の見た目の破綻(ポップイン)を抑えやすい。
+const PAN_PRELOAD_PADDING_FACTOR = 1.0;
+
 // 避難所ルートの再計算をスキップする移動量のしきい値(メートル)。GPS位置はごく
 // 小刻みにも更新されるため、そのたびにダイクストラ法(道路グラフ全体、約87,648エッジ)を
 // 回すのは無駄が大きい。前回ルートを計算した地点からこの距離未満しか動いていなければ、
@@ -148,10 +161,12 @@ function ZoneOverlays({ zoneGridIndex }) {
   }, [map]);
   useMapEvents(handlers);
 
-  // 表示範囲のすぐ外にパンしたときに描画が一瞬消えて見えないよう、範囲に余白を持たせる。
+  // 表示範囲の外側も先読みして描画しておくことで、パンしたときに「見えていなかった
+  // ゾーンが一瞬遅れて現れる」というポップインを感じにくくする。MIN_ZOOMで一度に
+  // 描画するゾーン数の上限は抑えているので、ここは少し余裕を持たせた値にしている。
   const paddedBounds = useMemo(() => {
-    const latPad = (bounds.maxLat - bounds.minLat) * 0.5;
-    const lngPad = (bounds.maxLng - bounds.minLng) * 0.5;
+    const latPad = (bounds.maxLat - bounds.minLat) * PAN_PRELOAD_PADDING_FACTOR;
+    const lngPad = (bounds.maxLng - bounds.minLng) * PAN_PRELOAD_PADDING_FACTOR;
     return {
       minLat: bounds.minLat - latPad,
       maxLat: bounds.maxLat + latPad,
@@ -374,7 +389,7 @@ export default function HazardMapView() {
         )}
       </div>
 
-      <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }} preferCanvas>
+      <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} minZoom={MIN_ZOOM} style={{ flex: 1 }} preferCanvas>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
