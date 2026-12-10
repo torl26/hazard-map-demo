@@ -10,7 +10,7 @@ import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
-import { zoneBbox, zonesIntersectingBounds } from './zoneBbox.js';
+import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
 
 // Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
 // (既知の問題)。明示的にimportした画像を割り当てて回避する。
@@ -21,9 +21,9 @@ L.Icon.Default.mergeOptions({
 });
 
 const LEVEL_STYLE = {
-  danger: { badge: '危険', color: '#ef4444' },
-  caution: { badge: '注意', color: '#f59e0b' },
-  unknown: { badge: '判定エリア外', color: '#64748b' },
+  danger: { badge: '危険', color: '#b91c1c' },
+  caution: { badge: '注意', color: '#f97316' },
+  unknown: { badge: '判定エリア外', color: '#94a3b8' },
 };
 
 // ゾーンのpathOptionsはレベルごとに固定なので、モジュールスコープで一度だけ生成する。
@@ -129,12 +129,13 @@ function leafletBoundsToBbox(bounds) {
 
 // 地図の表示範囲に重なる危険エリアだけを描画する。約14.7万件のゾーンを常に全部
 // Leafletのレイヤーとしてマウントすると、初期表示だけで数十秒かかりブラウザが
-// 応答不能になる(zonesWithBboxの生成自体は高速だが、その後のReact→Leafletの
-// レイヤー構築が遅い)ため、表示範囲外のzoneはそもそも描画対象にしない。
+// 応答不能になるため、表示範囲外のzoneはそもそも描画対象にしない。
 // パン・ズームのたびに'moveend'/'zoomend'で表示範囲を取り直し、絞り込みをやり直す
 // (危険度判定・経路探索は引き続き全件のallZonesを使うので、この絞り込みは描画だけに
-// 影響する)。
-function ZoneOverlays({ zonesWithBbox }) {
+// 影響する)。絞り込み自体もzoneGridIndex(格子状の空間インデックス)を使い、
+// パン・ズームのたびに全件を線形スキャンし直すことを避けている
+// (インデックスの構築はallZonesが変わったときに1回だけ行う。buildZoneGridIndex参照)。
+function ZoneOverlays({ zoneGridIndex }) {
   const map = useMap();
   const [bounds, setBounds] = useState(() => leafletBoundsToBbox(map.getBounds()));
 
@@ -160,8 +161,8 @@ function ZoneOverlays({ zonesWithBbox }) {
   }, [bounds]);
 
   const visibleZones = useMemo(
-    () => zonesIntersectingBounds(zonesWithBbox, paddedBounds),
-    [zonesWithBbox, paddedBounds]
+    () => queryZoneGridIndex(zoneGridIndex, paddedBounds),
+    [zoneGridIndex, paddedBounds]
   );
 
   return visibleZones.map(zone => {
@@ -241,6 +242,10 @@ export default function HazardMapView() {
     () => allZones.map(zone => ({ zone, bbox: zoneBbox(zone) })),
     [allZones]
   );
+
+  // 表示範囲による絞り込み(ZoneOverlays)用の空間インデックス。allZonesが変わった
+  // とき(=floodZones取得完了時)のみ構築し直す。GPS位置の更新では作り直さない。
+  const zoneGridIndex = useMemo(() => buildZoneGridIndex(zonesWithBbox), [zonesWithBbox]);
 
   const danger = position
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
@@ -375,7 +380,7 @@ export default function HazardMapView() {
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
         />
 
-        <ZoneOverlays zonesWithBbox={zonesWithBbox} />
+        <ZoneOverlays zoneGridIndex={zoneGridIndex} />
 
         {position && (
           <>

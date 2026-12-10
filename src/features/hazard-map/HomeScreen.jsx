@@ -1,9 +1,9 @@
 import React from 'react';
 
 const LEVEL_LEGEND = [
-  { key: 'danger', label: '危険', color: '#ef4444', desc: '想定浸水深3m以上の区域内' },
-  { key: 'caution', label: '注意', color: '#f59e0b', desc: '想定浸水深3m未満の区域内' },
-  { key: 'unknown', label: '判定エリア外', color: '#64748b', desc: '想定区域外、または現在地を未取得' },
+  { key: 'danger', label: '危険', color: '#b91c1c', desc: '想定浸水深3m以上の区域内' },
+  { key: 'caution', label: '注意', color: '#f97316', desc: '想定浸水深3m未満の区域内' },
+  { key: 'unknown', label: '判定エリア外', color: '#94a3b8', desc: '想定区域外、または現在地を未取得' },
 ];
 
 const STEPS = [

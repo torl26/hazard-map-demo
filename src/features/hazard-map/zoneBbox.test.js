@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { zoneBbox, bboxesOverlap, zonesIntersectingBounds } from './zoneBbox.js';
+import {
+  zoneBbox,
+  bboxesOverlap,
+  zonesIntersectingBounds,
+  buildZoneGridIndex,
+  queryZoneGridIndex,
+} from './zoneBbox.js';
 
 function circleZone(id, lat, lng, radiusM) {
   return { id, name: id, level: 'danger', shape: { type: 'circle', center: [lat, lng], radiusM } };
@@ -80,5 +86,39 @@ describe('zonesIntersectingBounds', () => {
   it('returns an empty array when no zone overlaps', () => {
     const farBounds = { minLat: -10, maxLat: -5, minLng: -10, maxLng: -5 };
     expect(zonesIntersectingBounds(zonesWithBbox, farBounds)).toEqual([]);
+  });
+});
+
+describe('buildZoneGridIndex / queryZoneGridIndex', () => {
+  const zoneIn = circleZone('in', 33.300, 130.500, 10);
+  const zoneOut = circleZone('out', 34.000, 131.000, 10);
+  // セルサイズ(0.1)を複数またぐ大きなゾーン。登録時に複数セルへ入り、
+  // 問い合わせ時にそのうち1セルだけがboundsと重なっても1回だけ返ること、
+  // かつ重複排除されることを確認する。
+  const hugeZone = polygonZone('huge', [
+    [33.0, 130.0],
+    [33.0, 130.5],
+    [33.5, 130.5],
+    [33.5, 130.0],
+  ]);
+  const zonesWithBbox = [zoneIn, zoneOut, hugeZone].map(zone => ({ zone, bbox: zoneBbox(zone) }));
+  const index = buildZoneGridIndex(zonesWithBbox, 0.1);
+  const bounds = { minLat: 33.290, maxLat: 33.310, minLng: 130.490, maxLng: 130.510 };
+
+  it('matches zonesIntersectingBounds for a normal query', () => {
+    const viaIndex = queryZoneGridIndex(index, bounds);
+    const viaLinearScan = zonesIntersectingBounds(zonesWithBbox, bounds);
+    expect(new Set(viaIndex.map(z => z.id))).toEqual(new Set(viaLinearScan.map(z => z.id)));
+  });
+
+  it('returns an empty array when no zone overlaps', () => {
+    const farBounds = { minLat: -10, maxLat: -5, minLng: -10, maxLng: -5 };
+    expect(queryZoneGridIndex(index, farBounds)).toEqual([]);
+  });
+
+  it('does not return a multi-cell zone more than once', () => {
+    const result = queryZoneGridIndex(index, bounds);
+    const hugeMatches = result.filter(z => z.id === 'huge');
+    expect(hugeMatches).toHaveLength(1);
   });
 });

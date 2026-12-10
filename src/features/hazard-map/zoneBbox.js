@@ -40,3 +40,58 @@ export function bboxesOverlap(a, b) {
 export function zonesIntersectingBounds(zonesWithBbox, bounds) {
   return zonesWithBbox.filter(({ bbox }) => bboxesOverlap(bbox, bounds)).map(({ zone }) => zone);
 }
+
+// パン・ズームのたびにzonesIntersectingBounds(全件=約14.7万件の線形スキャン)を
+// 呼び直すと、表示範囲が変わる操作そのものが重く感じられる。緯度経度を固定サイズの
+// 格子(セル)に分けたインデックスを一度だけ作り、以降の問い合わせはその表示範囲に
+// 重なるセルだけを見ればよいようにする(典型的な空間インデックスの簡易版)。
+const DEFAULT_GRID_CELL_SIZE_DEG = 0.01; // 久留米市周辺(緯度約33度)で概ね900m四方
+
+export function buildZoneGridIndex(zonesWithBbox, cellSizeDeg = DEFAULT_GRID_CELL_SIZE_DEG) {
+  const cells = new Map();
+  zonesWithBbox.forEach(entry => {
+    const { bbox } = entry;
+    const minCx = Math.floor(bbox.minLng / cellSizeDeg);
+    const maxCx = Math.floor(bbox.maxLng / cellSizeDeg);
+    const minCy = Math.floor(bbox.minLat / cellSizeDeg);
+    const maxCy = Math.floor(bbox.maxLat / cellSizeDeg);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const key = `${cx},${cy}`;
+        let list = cells.get(key);
+        if (!list) {
+          list = [];
+          cells.set(key, list);
+        }
+        list.push(entry);
+      }
+    }
+  });
+  return { cells, cellSizeDeg };
+}
+
+// グリッドインデックスを使ってboundsに重なるzoneだけを返す。セルをまたいで登録された
+// 巨大なzone(筑後川本流など)が複数セルから重複してヒットし得るため、zone.idで
+// 重複排除する。
+export function queryZoneGridIndex(index, bounds) {
+  const { cells, cellSizeDeg } = index;
+  const minCx = Math.floor(bounds.minLng / cellSizeDeg);
+  const maxCx = Math.floor(bounds.maxLng / cellSizeDeg);
+  const minCy = Math.floor(bounds.minLat / cellSizeDeg);
+  const maxCy = Math.floor(bounds.maxLat / cellSizeDeg);
+
+  const seenIds = new Set();
+  const result = [];
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const list = cells.get(`${cx},${cy}`);
+      if (!list) continue;
+      for (const entry of list) {
+        if (seenIds.has(entry.zone.id) || !bboxesOverlap(entry.bbox, bounds)) continue;
+        seenIds.add(entry.zone.id);
+        result.push(entry.zone);
+      }
+    }
+  }
+  return result;
+}
