@@ -57,10 +57,8 @@ export default function HomeScreen({ onStart }) {
         <section style={styles.section}>
           <h2 style={styles.sectionTitle}>データ出典・注意事項</h2>
           <p style={styles.note}>
-            表示されている危険エリアのうち大部分は、国土数値情報（国土交通省の
-            公開データ）による久留米市周辺の河川（筑後川本流を含む）の洪水浸水
-            想定区域です。ごく一部（円形のエリアなど）は動作確認用の架空の
-            テストデータです。
+            表示されている危険エリアは、国土数値情報（国土交通省の公開データ）
+            による久留米市周辺の河川（筑後川本流を含む）の洪水浸水想定区域です。
           </p>
           <p style={styles.note}>
             危険/注意の判定は浸水深ランクによる簡易な割り当てであり、実際の

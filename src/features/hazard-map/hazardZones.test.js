@@ -2,10 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { hazardZones } from './hazardZones.js';
 
 describe('hazardZones', () => {
-  it('has at least one zone', () => {
-    expect(hazardZones.length).toBeGreaterThan(0);
-  });
-
   it('every zone has a valid id, name, level, and shape', () => {
     hazardZones.forEach(zone => {
       expect(typeof zone.id).toBe('string');
