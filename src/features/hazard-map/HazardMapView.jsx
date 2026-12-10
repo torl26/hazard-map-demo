@@ -272,7 +272,7 @@ export default function HazardMapView() {
   const displayedRoute = safeGraph ? safeRoute : null;
 
   return (
-    <div style={styles.root}>
+    <div className="app-root" style={styles.root}>
       <div style={styles.header}>
         <span style={styles.title}>リアルタイム危険度マップ</span>
         <span style={{ ...styles.badge, background: dangerStyle.color }}>
@@ -288,7 +288,7 @@ export default function HazardMapView() {
       </div>
 
       {showInfo && (
-        <div style={styles.infoPanel}>
+        <div className="info-panel" style={styles.infoPanel}>
           <p style={styles.infoTitle}>このアプリについて</p>
           <p style={styles.infoText}>
             ブラウザの位置情報から現在地を取得し、あらかじめ用意した危険エリアと
@@ -364,10 +364,16 @@ const styles = {
     display: 'flex', alignItems: 'center', gap: 12,
     padding: '12px 20px', background: '#0b0f19', color: '#f8fafc',
   },
-  title: { fontWeight: 700, fontSize: 16 },
-  badge: { color: '#fff', padding: '3px 10px', borderRadius: 4, fontSize: 12, fontWeight: 600 },
+  title: {
+    fontWeight: 700, fontSize: 16, minWidth: 0, flex: '1 1 auto',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+  },
+  badge: {
+    color: '#fff', padding: '3px 10px', borderRadius: 4, fontSize: 12, fontWeight: 600,
+    whiteSpace: 'nowrap', flexShrink: 0,
+  },
   infoBtn: {
-    marginLeft: 'auto', width: 24, height: 24,
+    marginLeft: 'auto', flexShrink: 0, width: 24, height: 24,
     background: 'transparent', color: '#94a3b8',
     border: '1px solid #475569', borderRadius: '50%',
     cursor: 'pointer', fontSize: 13, lineHeight: 1,
@@ -375,7 +381,7 @@ const styles = {
   },
   infoPanel: {
     position: 'absolute', top: 56, right: 20, zIndex: 1000,
-    width: 300, padding: '16px 18px', borderRadius: 8,
+    width: 'min(300px, calc(100vw - 40px))', padding: '16px 18px', borderRadius: 8,
     background: '#0f172a', color: '#e2e8f0',
     boxShadow: '0 8px 24px rgba(0,0,0,0.4)', fontSize: 13, lineHeight: 1.6,
   },
