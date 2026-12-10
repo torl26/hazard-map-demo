@@ -59,10 +59,18 @@ describe('convertFeatureToZones', () => {
     expect(zones).toHaveLength(1);
     expect(zones[0]).toEqual({
       id: 'flood-9999990001-0-0',
-      name: 'テスト川(浸水想定区域)',
       level: 'danger',
       shape: { type: 'polygon', points: [[33.3, 130.5], [33.3, 130.51], [33.31, 130.51], [33.31, 130.5], [33.3, 130.5]] },
     });
+  });
+
+  it('rounds coordinates to 6 decimal places', () => {
+    const feature = {
+      properties: { A31a_201: '9999990005', A31a_202: 'テスト川5', A31a_205: 3 },
+      geometry: { type: 'Polygon', coordinates: [[[130.123456789, 33.987654321]]] },
+    };
+    const zones = convertFeatureToZones(feature, 0);
+    expect(zones[0].shape.points).toEqual([[33.987654, 130.123457]]);
   });
 
   it('converts a Polygon feature with rank < 3 to a caution zone', () => {

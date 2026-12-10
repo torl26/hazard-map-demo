@@ -19,8 +19,16 @@ export function featureIntersectsBbox(feature, bbox) {
   );
 }
 
+// 6 decimal places (~0.11m at this latitude) is well beyond the source
+// mesh data's actual resolution, so rounding to it loses no real precision
+// while meaningfully shrinking the generated file (fewer digits per
+// coordinate across ~3.5 million points).
+function round6(n) {
+  return Math.round(n * 1e6) / 1e6;
+}
+
 export function convertFeatureToZones(feature, featureIndex) {
-  const { A31a_201: code, A31a_202: name, A31a_205: rank } = feature.properties;
+  const { A31a_201: code, A31a_205: rank } = feature.properties;
   const level = rank >= 3 ? 'danger' : 'caution';
 
   // flatMap keeps each polygon's original index as ringIndex even when
@@ -29,11 +37,10 @@ export function convertFeatureToZones(feature, featureIndex) {
     if (!rings || rings.length === 0 || rings[0].length === 0) return [];
     return [{
       id: `flood-${code}-${featureIndex}-${ringIndex}`,
-      name: `${name}(浸水想定区域)`,
       level,
       shape: {
         type: 'polygon',
-        points: rings[0].map(([lng, lat]) => [lat, lng]),
+        points: rings[0].map(([lng, lat]) => [round6(lat), round6(lng)]),
       },
     }];
   });
