@@ -11,6 +11,7 @@ import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
+import { groupZonesForRendering } from './zoneRenderGroups.js';
 
 // Leafletのデフォルトマーカー画像はVite等のバンドラー経由だとパス解決に失敗する
 // (既知の問題)。明示的にimportした画像を割り当てて回避する。
@@ -180,19 +181,28 @@ function ZoneOverlays({ zoneGridIndex }) {
     [zoneGridIndex, paddedBounds]
   );
 
-  return visibleZones.map(zone => {
-    const pathOptions = ZONE_PATH_OPTIONS[zone.level];
-    return zone.shape.type === 'circle' ? (
+  // 表示範囲内のzoneをLeafletに渡す前に、危険度レベルごとの1つのマルチポリゴンへ
+  // まとめる(groupZonesForRendering参照)。zoneひとつずつに個別のPolygonレイヤーを
+  // 作ると、表示範囲内のzone数が多い場所でパン・ズームのたびにそれだけの数のレイヤー
+  // 構築が発生して重くなるため。
+  const { polygonPositionsByLevel, circles } = useMemo(
+    () => groupZonesForRendering(visibleZones),
+    [visibleZones]
+  );
+
+  return [
+    ...Object.entries(polygonPositionsByLevel).map(([level, positions]) => (
+      <Polygon key={`level-${level}`} positions={positions} pathOptions={ZONE_PATH_OPTIONS[level]} />
+    )),
+    ...circles.map(zone => (
       <Circle
         key={zone.id}
         center={zone.shape.center}
         radius={zone.shape.radiusM}
-        pathOptions={pathOptions}
+        pathOptions={ZONE_PATH_OPTIONS[zone.level]}
       />
-    ) : (
-      <Polygon key={zone.id} positions={zone.shape.points} pathOptions={pathOptions} />
-    );
-  });
+    )),
+  ];
 }
 
 export default function HazardMapView() {
