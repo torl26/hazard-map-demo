@@ -16,6 +16,25 @@ style.textContent = `
      bodyのoverflow:hiddenと相まって閉じる手段がなくなっていた。パネル自身を
      スクロール可能にして、どんな画面サイズでも閉じるボタンに到達できるようにする。 */
   .info-panel { max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); overflow-y: auto; }
+
+  /* スマホ幅(480px以下)ではヘッダーと情報パネルを、右寄せの小さなカードではなく
+     画面幅いっぱいに広げる。狭い画面では右寄せカードだと文字が詰まって読みにくく、
+     タップ領域も狭くなるため。 */
+  @media (max-width: 480px) {
+    .info-panel { left: 8px; right: 8px; max-width: none; }
+    .app-header { padding-left: 14px; padding-right: 14px; }
+  }
+
+  /* タップ領域が44px未満だと指で押しにくい(Apple/WCAGの推奨下限)。ボタンの見た目は
+     小さく保ったまま、タップ可能領域だけ疑似要素で広げる。 */
+  .info-btn, .info-close-x {
+    position: relative;
+  }
+  .info-btn::after, .info-close-x::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
 `;
 document.head.appendChild(style);
 

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Circle, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, CircleMarker, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { useGeolocation } from './useGeolocation.js';
+import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
@@ -33,6 +34,17 @@ const ZONE_PATH_OPTIONS = {
   danger: { color: LEVEL_STYLE.danger.color, fillOpacity: 0.2 },
   caution: { color: LEVEL_STYLE.caution.color, fillOpacity: 0.2 },
   unknown: { color: LEVEL_STYLE.unknown.color, fillOpacity: 0.2 },
+};
+
+// 現在地マーカー。従来のピン型アイコン(Marker)は地図上の他の要素(危険エリアの
+// ポリゴン等)に埋もれて見えづらかったため、視認性の高い青い丸(Googleマップ等の
+// 現在地表示に近い見た目)に変更。外側のうすい円(ハロー)+内側の塗りつぶした丸の
+// 2つを重ねて表示する。
+const CURRENT_POSITION_HALO_OPTIONS = {
+  color: '#2563eb', weight: 0, fillColor: '#2563eb', fillOpacity: 0.2,
+};
+const CURRENT_POSITION_DOT_OPTIONS = {
+  color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1,
 };
 
 // 現在地取得前の初期表示用(久留米市中心付近)
@@ -97,6 +109,7 @@ function RecenterButton({ position }) {
   if (!position) return null;
   return (
     <button
+      className="recenter-btn"
       style={styles.recenterBtn}
       onClick={() => map.setView([position.lat, position.lng], map.getZoom())}
     >
@@ -167,6 +180,7 @@ function ZoneOverlays({ zonesWithBbox }) {
 }
 
 export default function HazardMapView() {
+  const [showHome, setShowHome] = useState(true);
   const { position, status, errorMessage, retry } = useGeolocation();
   const [showInfo, setShowInfo] = useState(false);
   const [floodZones, setFloodZones] = useState([]);
@@ -271,14 +285,23 @@ export default function HazardMapView() {
   // 消すまでの1フレームでも、照合されていない古いルートを描かないため)。
   const displayedRoute = safeGraph ? safeRoute : null;
 
+  if (showHome) {
+    return (
+      <div className="app-root" style={styles.root}>
+        <HomeScreen onStart={() => setShowHome(false)} />
+      </div>
+    );
+  }
+
   return (
     <div className="app-root" style={styles.root}>
-      <div style={styles.header}>
-        <span style={styles.title}>リアルタイム危険度マップ</span>
-        <span style={{ ...styles.badge, background: dangerStyle.color }}>
+      <div className="app-header" style={styles.header}>
+        <span className="app-title" style={styles.title}>リアルタイム危険度マップ</span>
+        <span className="danger-badge" style={{ ...styles.badge, background: dangerStyle.color }}>
           {dangerStyle.badge}
         </span>
         <button
+          className="info-btn"
           style={styles.infoBtn}
           onClick={() => setShowInfo(v => !v)}
           aria-label="このアプリについて"
@@ -289,7 +312,17 @@ export default function HazardMapView() {
 
       {showInfo && (
         <div className="info-panel" style={styles.infoPanel}>
-          <p style={styles.infoTitle}>このアプリについて</p>
+          <div style={styles.infoHeader}>
+            <p style={styles.infoTitle}>このアプリについて</p>
+            <button
+              className="info-close-x"
+              style={styles.infoCloseX}
+              onClick={() => setShowInfo(false)}
+              aria-label="閉じる"
+            >
+              ×
+            </button>
+          </div>
           <p style={styles.infoText}>
             ブラウザの位置情報から現在地を取得し、あらかじめ用意した危険エリアと
             照合して、今いる場所の危険度をリアルタイムに表示します。
@@ -311,28 +344,30 @@ export default function HazardMapView() {
             避難判断に使える精度の危険度評価ではありません。実際の河川水位・
             気象警報などとは連携していません。
           </p>
-          <button style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
+          <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
       )}
 
-      {status === 'error' && (
-        <div style={styles.banner}>
-          {errorMessage}
-          <button onClick={retry} style={styles.retryBtn}>再試行</button>
-        </div>
-      )}
-      {(status === 'idle' || status === 'locating') && (
-        <div style={styles.banner}>現在地を取得中...</div>
-      )}
-      {floodZonesStatus === 'error' && (
-        <div style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）。道路の浸水を確認できないため、避難所ルート機能は利用できません</div>
-      )}
-      {(roadGraphStatus === 'error' || sheltersStatus === 'error') && (
-        <div style={styles.banner}>避難所ルート機能の読込に失敗しました</div>
-      )}
-      {floodZonesStatus === 'done' && roadGraphStatus === 'done' && sheltersStatus === 'done' && position && displayedRoute && !displayedRoute.shelter && (
-        <div style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
-      )}
+      <div className="status-stack" style={styles.statusStack}>
+        {status === 'error' && (
+          <div className="banner" style={styles.banner}>
+            <span>{errorMessage}</span>
+            <button onClick={retry} className="retry-btn" style={styles.retryBtn}>再試行</button>
+          </div>
+        )}
+        {(status === 'idle' || status === 'locating') && (
+          <div className="banner" style={styles.banner}>現在地を取得中...</div>
+        )}
+        {floodZonesStatus === 'error' && (
+          <div className="banner" style={styles.banner}>実際の浸水想定区域データの読込に失敗しました（テストデータのみ表示中）。道路の浸水を確認できないため、避難所ルート機能は利用できません</div>
+        )}
+        {(roadGraphStatus === 'error' || sheltersStatus === 'error') && (
+          <div className="banner" style={styles.banner}>避難所ルート機能の読込に失敗しました</div>
+        )}
+        {floodZonesStatus === 'done' && roadGraphStatus === 'done' && sheltersStatus === 'done' && position && displayedRoute && !displayedRoute.shelter && (
+          <div className="banner" style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
+        )}
+      </div>
 
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} style={{ flex: 1 }} preferCanvas>
         <TileLayer
@@ -342,7 +377,20 @@ export default function HazardMapView() {
 
         <ZoneOverlays zonesWithBbox={zonesWithBbox} />
 
-        {position && <Marker position={[position.lat, position.lng]} />}
+        {position && (
+          <>
+            <CircleMarker
+              center={[position.lat, position.lng]}
+              radius={14}
+              pathOptions={CURRENT_POSITION_HALO_OPTIONS}
+            />
+            <CircleMarker
+              center={[position.lat, position.lng]}
+              radius={8}
+              pathOptions={CURRENT_POSITION_DOT_OPTIONS}
+            />
+          </>
+        )}
         {displayedRoute?.shelter && (
           <Marker position={[displayedRoute.shelter.lat, displayedRoute.shelter.lng]}>
             <Popup>{displayedRoute.shelter.name}</Popup>
@@ -361,48 +409,62 @@ export default function HazardMapView() {
 const styles = {
   root: { display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', position: 'relative' },
   header: {
-    display: 'flex', alignItems: 'center', gap: 12,
-    padding: '12px 20px', background: '#0b0f19', color: '#f8fafc',
+    display: 'flex', alignItems: 'center', gap: 'clamp(8px, 2vw, 12px)',
+    padding: 'max(10px, env(safe-area-inset-top)) clamp(12px, 4vw, 20px) 10px',
+    background: '#0b0f19', color: '#f8fafc',
   },
   title: {
-    fontWeight: 700, fontSize: 16, minWidth: 0, flex: '1 1 auto',
+    fontWeight: 700, fontSize: 'clamp(14px, 4vw, 16px)', minWidth: 0, flex: '1 1 auto',
     whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
   },
   badge: {
-    color: '#fff', padding: '3px 10px', borderRadius: 4, fontSize: 12, fontWeight: 600,
-    whiteSpace: 'nowrap', flexShrink: 0,
+    color: '#fff', padding: '4px 11px', borderRadius: 999, fontSize: 'clamp(11px, 3vw, 12px)', fontWeight: 700,
+    whiteSpace: 'nowrap', flexShrink: 0, letterSpacing: '0.02em',
   },
   infoBtn: {
-    marginLeft: 'auto', flexShrink: 0, width: 24, height: 24,
-    background: 'transparent', color: '#94a3b8',
+    marginLeft: 'auto', flexShrink: 0, width: 30, height: 30,
+    background: 'rgba(148,163,184,0.12)', color: '#cbd5e1',
     border: '1px solid #475569', borderRadius: '50%',
-    cursor: 'pointer', fontSize: 13, lineHeight: 1,
+    cursor: 'pointer', fontSize: 14, lineHeight: 1,
     display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
   },
   infoPanel: {
-    position: 'absolute', top: 56, right: 20, zIndex: 1000,
-    width: 'min(300px, calc(100vw - 40px))', padding: '16px 18px', borderRadius: 8,
+    position: 'absolute', top: 'calc(env(safe-area-inset-top) + 56px)', right: 12, left: 12, zIndex: 1000,
+    width: 'auto', maxWidth: 360, marginLeft: 'auto',
+    padding: '16px 18px', borderRadius: 14,
     background: '#0f172a', color: '#e2e8f0',
-    boxShadow: '0 8px 24px rgba(0,0,0,0.4)', fontSize: 13, lineHeight: 1.6,
+    boxShadow: '0 12px 32px rgba(0,0,0,0.45)', fontSize: 14, lineHeight: 1.65,
   },
-  infoTitle: { margin: '0 0 8px', fontWeight: 700, fontSize: 14, color: '#f8fafc' },
+  infoHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  infoTitle: { margin: '0 0 10px', fontWeight: 700, fontSize: 15, color: '#f8fafc' },
   infoText: { margin: '0 0 8px', color: '#cbd5e1' },
-  infoList: { margin: '0 0 8px', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 },
-  infoDot: { display: 'inline-block', width: 8, height: 8, borderRadius: '50%', marginRight: 8 },
+  infoList: { margin: '0 0 8px', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 },
+  infoDot: { display: 'inline-block', width: 9, height: 9, borderRadius: '50%', marginRight: 8 },
   infoNote: { margin: '8px 0 12px', color: '#94a3b8', fontSize: 12 },
-  infoCloseBtn: {
-    padding: '4px 14px', background: '#334155', color: '#fff',
-    border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12,
+  infoCloseX: {
+    flexShrink: 0, width: 28, height: 28, marginTop: -2,
+    background: 'transparent', color: '#94a3b8', border: 'none',
+    borderRadius: '50%', cursor: 'pointer', fontSize: 20, lineHeight: 1,
+    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
   },
-  banner: { padding: '8px 20px', background: '#1e293b', color: '#f8fafc', fontSize: 13 },
+  infoCloseBtn: {
+    width: '100%', padding: '10px 14px', background: '#334155', color: '#fff',
+    border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 14,
+  },
+  statusStack: { display: 'flex', flexDirection: 'column' },
+  banner: {
+    display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8,
+    padding: '10px clamp(12px, 4vw, 20px)', background: '#1e293b', color: '#f8fafc', fontSize: 13,
+  },
   recenterBtn: {
-    position: 'absolute', bottom: 24, right: 24, zIndex: 1000,
-    padding: '8px 14px', background: '#2563eb', color: '#fff',
-    border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600,
+    position: 'absolute',
+    bottom: 'max(20px, calc(env(safe-area-inset-bottom) + 12px))', right: 20, zIndex: 1000,
+    minHeight: 44, padding: '10px 16px', background: '#2563eb', color: '#fff',
+    border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 600, fontSize: 14,
+    boxShadow: '0 4px 14px rgba(0,0,0,0.3)',
   },
   retryBtn: {
-    marginLeft: 12,
-    padding: '4px 12px', background: '#2563eb', color: '#fff',
+    padding: '5px 12px', background: '#2563eb', color: '#fff',
     border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 13,
   },
 };
