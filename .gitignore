@@ -3,3 +3,4 @@ dist/
 .superpowers/
 /A31a-*_GEOJSON/
 scripts/.cache/
+.DS_Store
