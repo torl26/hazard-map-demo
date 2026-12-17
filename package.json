@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "poll-warnings": "node scripts/poll_warnings.js"
   },
   "dependencies": {
     "leaflet": "^1.9.4",
