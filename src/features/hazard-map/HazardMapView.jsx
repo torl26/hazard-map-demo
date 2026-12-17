@@ -8,6 +8,8 @@ import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
 import { groupZonesForRendering } from './zoneRenderGroups.js';
+import { useWarnings } from './useWarnings.js';
+import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings } from './warningEscalation.js';
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -206,6 +208,7 @@ function ZoneOverlays({ zoneGridIndex }) {
 export default function HazardMapView() {
   const [showHome, setShowHome] = useState(true);
   const { position, status, errorMessage, retry } = useGeolocation();
+  const { warnings } = useWarnings();
   const [showInfo, setShowInfo] = useState(false);
   const [floodZones, setFloodZones] = useState([]);
   const [floodZonesStatus, setFloodZonesStatus] = useState('loading'); // 'loading' | 'done' | 'error'
@@ -270,9 +273,11 @@ export default function HazardMapView() {
   // とき(=floodZones取得完了時)のみ構築し直す。GPS位置の更新では作り直さない。
   const zoneGridIndex = useMemo(() => buildZoneGridIndex(zonesWithBbox), [zonesWithBbox]);
 
-  const danger = position
+  const baseDanger = position
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
+  const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
+  const danger = { ...baseDanger, level: escalateLevelForWarnings(baseDanger.level, warningState) };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
   // 危険エリアで塞がれた道路区間を除いた経路探索用グラフ。危険エリアの空間インデックス
@@ -368,8 +373,11 @@ export default function HazardMapView() {
             ※ 表示されている危険エリアは、国土数値情報（国土交通省の公開データ）
             による久留米市周辺の河川（筑後川本流を含む）の洪水浸水想定区域です。
             危険/注意の判定は浸水深ランクによる簡易な割り当てであり、実際の
-            避難判断に使える精度の危険度評価ではありません。実際の河川水位・
-            気象警報などとは連携していません。
+            避難判断に使える精度の危険度評価ではありません。久留米市を対象に、
+            気象庁が大雨警報・洪水警報・土砂災害警戒情報を発表している場合は
+            危険度バッジに反映されますが、これは判定を引き上げる方向にのみ
+            働くもので、警報が出ていないことが安全を意味するわけではありません。
+            実際の河川水位とは依然として連携していません。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
