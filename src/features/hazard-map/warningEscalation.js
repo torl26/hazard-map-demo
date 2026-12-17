@@ -17,18 +17,26 @@ export function getAreaWarningState(warningsData, areaCode) {
   };
 }
 
-// 警報によって危険度を引き上げるのみ(下げることはしない)。
-// - 大雨警報: unknown を caution まで引き上げる
-// - 洪水警報・土砂災害警戒情報: caution を danger まで引き上げる
-// danger は警報の有無に関わらず danger のまま。
-export function escalateLevelForWarnings(level, warningState) {
+// 1時間雨量による引き上げしきい値(mm)。警報が無くても雨量だけで危険度を上げる。
+export const RAIN_CAUTION_THRESHOLD_MM = 20;
+export const RAIN_DANGER_THRESHOLD_MM = 50;
+
+// 警報・雨量によって危険度を引き上げるのみ(下げることはしない)。
+// - 大雨警報 または 1時間雨量が RAIN_CAUTION_THRESHOLD_MM 以上: unknown を caution まで引き上げる
+// - 洪水警報・土砂災害警戒情報 または 1時間雨量が RAIN_DANGER_THRESHOLD_MM 以上: caution を danger まで引き上げる
+// danger は警報・雨量の有無に関わらず danger のまま。
+// 単一パスで評価するため、同一呼び出し内で unknown から danger まで段階的に上がる。
+export function escalateLevelForWarnings(level, warningState, rainfall1hMm = 0) {
   if (level === 'danger') return 'danger';
 
   let result = level;
-  if (warningState.heavyRain && result === 'unknown') {
+  if (result === 'unknown' && (warningState.heavyRain || rainfall1hMm >= RAIN_CAUTION_THRESHOLD_MM)) {
     result = 'caution';
   }
-  if ((warningState.flood || warningState.landslide) && result === 'caution') {
+  if (
+    result === 'caution' &&
+    (warningState.flood || warningState.landslide || rainfall1hMm >= RAIN_DANGER_THRESHOLD_MM)
+  ) {
     result = 'danger';
   }
   return result;
