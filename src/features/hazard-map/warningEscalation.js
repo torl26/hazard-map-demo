@@ -41,3 +41,21 @@ export function escalateLevelForWarnings(level, warningState, rainfall1hMm = 0) 
   }
   return result;
 }
+
+export const KURUME_BBOX = {
+  minLat: 33.15,
+  maxLat: 33.42,
+  minLng: 130.40,
+  maxLng: 130.65,
+};
+
+// 久留米市の行政境界の正確なデータがないため、緯度経度の範囲によるおおよその近似。
+// 誤差があることは許容する(詳細は設計ドキュメント参照)。
+export function isWithinKurumeBbox(lat, lng) {
+  return (
+    lat >= KURUME_BBOX.minLat &&
+    lat <= KURUME_BBOX.maxLat &&
+    lng >= KURUME_BBOX.minLng &&
+    lng <= KURUME_BBOX.maxLng
+  );
+}

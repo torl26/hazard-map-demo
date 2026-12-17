@@ -6,6 +6,8 @@ import {
   KURUME_AREA_CODE,
   RAIN_CAUTION_THRESHOLD_MM,
   RAIN_DANGER_THRESHOLD_MM,
+  KURUME_BBOX,
+  isWithinKurumeBbox,
 } from './warningEscalation.js';
 
 describe('getAreaWarningState', () => {
@@ -92,5 +94,27 @@ describe('escalateLevelForWarnings with rainfall', () => {
   it('escalates unknown all the way to danger when a flood warning and caution-level rainfall combine in a single evaluation', () => {
     const floodOnly = { heavyRain: false, flood: true, landslide: false };
     expect(escalateLevelForWarnings('unknown', floodOnly, RAIN_CAUTION_THRESHOLD_MM)).toBe('danger');
+  });
+});
+
+describe('isWithinKurumeBbox', () => {
+  it('returns true for a point near the Kurume AMeDAS station (inside the box)', () => {
+    expect(isWithinKurumeBbox(33.303, 130.493)).toBe(true);
+  });
+
+  it('returns true exactly on the box boundary (min corner, inclusive)', () => {
+    expect(isWithinKurumeBbox(KURUME_BBOX.minLat, KURUME_BBOX.minLng)).toBe(true);
+  });
+
+  it('returns true exactly on the box boundary (max corner, inclusive)', () => {
+    expect(isWithinKurumeBbox(KURUME_BBOX.maxLat, KURUME_BBOX.maxLng)).toBe(true);
+  });
+
+  it('returns false for a point south of the box', () => {
+    expect(isWithinKurumeBbox(KURUME_BBOX.minLat - 0.01, 130.493)).toBe(false);
+  });
+
+  it('returns false for a point east of the box', () => {
+    expect(isWithinKurumeBbox(33.303, KURUME_BBOX.maxLng + 0.01)).toBe(false);
   });
 });
