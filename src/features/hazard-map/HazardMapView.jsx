@@ -17,7 +17,7 @@ const LEVEL_STYLE = {
 };
 
 // 現在地マーカー。従来のピン型アイコン(Marker)は地図上の他の要素(危険エリアの
-// ポリゴン等)に埋もれて見えづらかったため、視認性の高い青い丸(Googleマップ等の
+// ポリゴン等があった頃)に埋もれて見えづらかったため、視認性の高い青い丸(Googleマップ等の
 // 現在地表示に近い見た目)に変更。外側のうすい円(ハロー)+内側の塗りつぶした丸の
 // 2つを重ねて表示する。
 const CURRENT_POSITION_HALO_OPTIONS = {
@@ -262,17 +262,17 @@ export default function HazardMapView() {
             市外とで異なります。
           </p>
           <p style={styles.infoText}>
-            地図上の色分けの意味:
+            危険度バッジの意味:
           </p>
           <ul style={styles.infoList}>
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 久留米市外: 想定浸水深3m以上の区域内 / 久留米市内: 雨量・警報が強い基準に達している</li>
             <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 久留米市外: 想定浸水深3m未満の区域内 / 久留米市内: 雨量・警報が弱い基準に達している</li>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 久留米市外で想定区域外、または現在地を未取得</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 久留米市外で想定区域外、または現在地を未取得。久留米市内では雨量・警報が基準に達していない、または取得できていない状態(安全を意味しません)</li>
             <li><span style={{ ...styles.infoDot, background: SHELTER_DOT_OPTIONS.fillColor }} />避難所 — 久留米市周辺の指定避難所(緑丸がやや大きいものは現在地から最寄りの安全な避難所)</li>
           </ul>
           <p style={styles.infoNote}>
-            ※ 久留米市内にいるときは、危険度バッジは地図上に表示されている
-            浸水想定区域データを使わず、実測の雨量と気象庁の警報だけで決まります。
+            ※ 久留米市内にいるときは、危険度バッジは浸水想定区域データを
+            使わず、実測の雨量と気象庁の警報だけで決まります。
             {rainfall1hMm != null
               ? `久留米アメダスの現在の1時間雨量: ${rainfall1hMm}mm。`
               : '久留米アメダスの雨量情報: 取得できませんでした。'}
@@ -281,12 +281,11 @@ export default function HazardMapView() {
             「危険」になります。雨量・警報の情報が取得できない、または弱い・
             出ていないことは「安全」を意味するわけではなく、その場合バッジは
             「判定エリア外」のままです。一方、久留米市外にいるときは、
-            地図上に表示している国土数値情報（国土交通省の公開データ）による
-            久留米市周辺の河川（筑後川本流を含む）の洪水浸水想定区域データを
-            使い、想定浸水深ランクによる簡易な割り当て（3m以上で危険、
-            3m未満で注意）で判定します。こちらも実際の避難判断に使える精度の
-            危険度評価ではありません。どちらの場合も、実際の河川水位とは
-            連携していません。
+            国土数値情報（国土交通省の公開データ）による久留米市周辺の河川
+            （筑後川本流を含む）の洪水浸水想定区域データを使い、想定浸水深
+            ランクによる簡易な割り当て（3m以上で危険、3m未満で注意）で
+            判定します。こちらも実際の避難判断に使える精度の危険度評価では
+            ありません。どちらの場合も、実際の河川水位とは連携していません。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
