@@ -277,7 +277,10 @@ export default function HazardMapView() {
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
   const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
-  const danger = { ...baseDanger, level: escalateLevelForWarnings(baseDanger.level, warningState) };
+  const danger = {
+    ...baseDanger,
+    level: position ? escalateLevelForWarnings(baseDanger.level, warningState) : baseDanger.level,
+  };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
   // 危険エリアで塞がれた道路区間を除いた経路探索用グラフ。危険エリアの空間インデックス

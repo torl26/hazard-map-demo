@@ -5,3 +5,4 @@ dist/
 scripts/.cache/
 .DS_Store
 .playwright-mcp/
+/public/warnings.json
