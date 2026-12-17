@@ -1,6 +1,12 @@
 // src/features/hazard-map/warningEscalation.test.js
 import { describe, it, expect } from 'vitest';
-import { getAreaWarningState, escalateLevelForWarnings, KURUME_AREA_CODE } from './warningEscalation.js';
+import {
+  getAreaWarningState,
+  escalateLevelForWarnings,
+  KURUME_AREA_CODE,
+  RAIN_CAUTION_THRESHOLD_MM,
+  RAIN_DANGER_THRESHOLD_MM,
+} from './warningEscalation.js';
 
 describe('getAreaWarningState', () => {
   it('warningsDataがnullのとき全てfalse', () => {
@@ -49,5 +55,42 @@ describe('escalateLevelForWarnings', () => {
 
   it('既にdangerの場合はどの警報が出ていてもdangerのまま変わらない', () => {
     expect(escalateLevelForWarnings('danger', { heavyRain: true, flood: true, landslide: true })).toBe('danger');
+  });
+});
+
+describe('escalateLevelForWarnings with rainfall', () => {
+  it('does not escalate unknown when rainfall is below the caution threshold and no warnings are active', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', noWarnings, RAIN_CAUTION_THRESHOLD_MM - 1)).toBe('unknown');
+  });
+
+  it('escalates unknown to caution at the rainfall caution threshold alone', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', noWarnings, RAIN_CAUTION_THRESHOLD_MM)).toBe('caution');
+  });
+
+  it('does not escalate caution to danger below the rainfall danger threshold and no warnings are active', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('caution', noWarnings, RAIN_DANGER_THRESHOLD_MM - 1)).toBe('caution');
+  });
+
+  it('escalates caution to danger at the rainfall danger threshold alone', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('caution', noWarnings, RAIN_DANGER_THRESHOLD_MM)).toBe('danger');
+  });
+
+  it('keeps danger as danger regardless of rainfall', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('danger', noWarnings, 999)).toBe('danger');
+  });
+
+  it('defaults rainfall1hMm to 0 when omitted (backward compatible with existing 2-arg calls)', () => {
+    const heavyRainOnly = { heavyRain: true, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', heavyRainOnly)).toBe('caution');
+  });
+
+  it('escalates unknown all the way to danger when a flood warning and caution-level rainfall combine in a single evaluation', () => {
+    const floodOnly = { heavyRain: false, flood: true, landslide: false };
+    expect(escalateLevelForWarnings('unknown', floodOnly, RAIN_CAUTION_THRESHOLD_MM)).toBe('danger');
   });
 });

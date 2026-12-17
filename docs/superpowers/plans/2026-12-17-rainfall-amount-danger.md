@@ -4,7 +4,7 @@
 
 **Goal:** 久留米アメダス(観測点ID `82306`)の直近1時間雨量をブラウザから直接取得し、既存の危険度バッジ(浸水区域+JMA警報)にしきい値ベースでさらに反映する。
 
-**Architecture:** 気象庁のアメダス公開JSON(CORS開放済み、サーバーポーラー不要)をポーリングする新規フック`useRainfall.js`を追加し、レスポンスの検証・変換は`rainfallData.js`の純粋関数に切り出す。しきい値判定は既存の`warningEscalation.js`に`escalateLevelForRainfall`として追加し、`HazardMapView.jsx`で既存の「浸水区域→警報」の合成に続けて適用する。
+**Architecture:** 気象庁のアメダス公開JSON(CORS開放済み、サーバーポーラー不要)をポーリングする新規フック`useRainfall.js`を追加し、レスポンスの検証・変換は`rainfallData.js`の純粋関数に切り出す。しきい値判定は既存の`warningEscalation.js`の`escalateLevelForWarnings(level, warningState, rainfall1hMm = 0)`を拡張する形で組み込み、警報と雨量の両方の信号を1回の評価パスで見ることで合成順序に依存しない結果を得る(別関数を順に適用する方式は不採用。詳細はTask 2のRuling参照)。`HazardMapView.jsx`では、この拡張済み関数の呼び出しに雨量の値を渡す。
 
 **Tech Stack:** React, Vite, Vitest(既存プロジェクトの構成をそのまま使用。新規npm依存は追加しない)
 
@@ -123,6 +123,17 @@ git commit -m "feat: add pure parsing/validation helpers for AMeDAS rainfall dat
 
 ### Task 2: 雨量しきい値によるエスカレーションロジック(`warningEscalation.js`拡張)
 
+> **Ruling(実装中に発覚した設計修正、2026-12-17):** 当初案は`escalateLevelForWarnings(level, warningState)`と
+> `escalateLevelForRainfall(level, rainfall1hMm)`を別々の2段階関数として実装し、それを順に適用する
+> (`escalateLevelForRainfall(escalateLevelForWarnings(level, warningState), rainfall1hMm)`)ものだった。
+> これは**誤り**: 片方の信号(例: 雨量20mm)が`unknown→caution`の段を満たし、もう片方の信号(例: 洪水警報)が
+> `caution→danger`の段を満たす場合、2つの独立した関数を順に適用すると、どちらを先に適用するかで最終結果が
+> `caution`にも`danger`にもなってしまう(警報→雨量の順だと`caution`止まり、雨量→警報の順だと`danger`まで
+> 届く)。「合成順序に依存しない」という設計上の要件(design doc参照)を満たせないため、関数を2つに分けず、
+> **既存の`escalateLevelForWarnings`を拡張し、両方の信号を1回のパスで評価する1つの関数にする**(design docが
+> ビルダーに委ねていた「既存関数にオプション引数を足す」案を採用)。これにより「順序」という概念自体がなくなり、
+> 要件を正しく満たす。
+
 **Files:**
 - Modify: `src/features/hazard-map/warningEscalation.js`
 - Test: `src/features/hazard-map/warningEscalation.test.js`(既存ファイルに追記)
@@ -132,73 +143,86 @@ git commit -m "feat: add pure parsing/validation helpers for AMeDAS rainfall dat
 - Produces:
   - `export const RAIN_CAUTION_THRESHOLD_MM = 20`
   - `export const RAIN_DANGER_THRESHOLD_MM = 50`
-  - `export function escalateLevelForRainfall(level: 'unknown'|'caution'|'danger', rainfall1hMm: number): 'unknown'|'caution'|'danger'`
+  - `escalateLevelForWarnings(level, warningState, rainfall1hMm = 0)` — **既存関数のシグネチャを拡張**
+    (第3引数`rainfall1hMm`を追加。デフォルト値`0`により、既存の2引数呼び出し・既存テストはすべて
+    そのまま動作する)。`escalateLevelForRainfall`という別名の関数は作らない
 
 - [ ] **Step 1: Write the failing tests (追記)**
 
 ```js
-import { escalateLevelForRainfall, RAIN_CAUTION_THRESHOLD_MM, RAIN_DANGER_THRESHOLD_MM } from './warningEscalation.js';
-
-describe('escalateLevelForRainfall', () => {
-  it('does not escalate unknown when rainfall is below the caution threshold', () => {
-    expect(escalateLevelForRainfall('unknown', RAIN_CAUTION_THRESHOLD_MM - 1)).toBe('unknown');
+describe('escalateLevelForWarnings with rainfall', () => {
+  it('does not escalate unknown when rainfall is below the caution threshold and no warnings are active', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', noWarnings, RAIN_CAUTION_THRESHOLD_MM - 1)).toBe('unknown');
   });
 
-  it('escalates unknown to caution at the caution threshold', () => {
-    expect(escalateLevelForRainfall('unknown', RAIN_CAUTION_THRESHOLD_MM)).toBe('caution');
+  it('escalates unknown to caution at the rainfall caution threshold alone', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', noWarnings, RAIN_CAUTION_THRESHOLD_MM)).toBe('caution');
   });
 
-  it('does not escalate caution to danger below the danger threshold', () => {
-    expect(escalateLevelForRainfall('caution', RAIN_DANGER_THRESHOLD_MM - 1)).toBe('caution');
+  it('does not escalate caution to danger below the rainfall danger threshold and no warnings are active', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('caution', noWarnings, RAIN_DANGER_THRESHOLD_MM - 1)).toBe('caution');
   });
 
-  it('escalates caution to danger at the danger threshold', () => {
-    expect(escalateLevelForRainfall('caution', RAIN_DANGER_THRESHOLD_MM)).toBe('danger');
+  it('escalates caution to danger at the rainfall danger threshold alone', () => {
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('caution', noWarnings, RAIN_DANGER_THRESHOLD_MM)).toBe('danger');
   });
 
   it('keeps danger as danger regardless of rainfall', () => {
-    expect(escalateLevelForRainfall('danger', 0)).toBe('danger');
+    const noWarnings = { heavyRain: false, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('danger', noWarnings, 999)).toBe('danger');
   });
 
-  it('composes with warning-based escalation independent of order', () => {
-    const warningState = { heavyRain: false, flood: true, landslide: false };
-    const rainfall1hMm = RAIN_CAUTION_THRESHOLD_MM; // caution経由でdangerに達する雨量
-    const warningsThenRain = escalateLevelForRainfall(
-      escalateLevelForWarnings('unknown', warningState),
-      rainfall1hMm
-    );
-    const rainThenWarnings = escalateLevelForWarnings(
-      escalateLevelForRainfall('unknown', rainfall1hMm),
-      warningState
-    );
-    expect(warningsThenRain).toBe('danger');
-    expect(rainThenWarnings).toBe('danger');
+  it('defaults rainfall1hMm to 0 when omitted (backward compatible with existing 2-arg calls)', () => {
+    const heavyRainOnly = { heavyRain: true, flood: false, landslide: false };
+    expect(escalateLevelForWarnings('unknown', heavyRainOnly)).toBe('caution');
+  });
+
+  it('escalates unknown all the way to danger when a flood warning and caution-level rainfall combine in a single evaluation', () => {
+    // この1件が、今回のルーリングで修正した「合成順序」問題そのものを検証するテストケース。
+    // heavyRain警報なし・flood警報あり・雨量はcautionしきい値ちょうど(dangerしきい値には届かない)。
+    // 単一の評価パス内で、まず雨量がunknown→cautionを満たし、続けて同じパス内でflood警報が
+    // caution→dangerを満たすため、最終的にdangerになる(2つの別関数を順に適用するのではなく、
+    // 1回の評価で両方の信号を見るため、呼び出し順という概念自体が存在しない)。
+    const floodOnly = { heavyRain: false, flood: true, landslide: false };
+    expect(escalateLevelForWarnings('unknown', floodOnly, RAIN_CAUTION_THRESHOLD_MM)).toBe('danger');
   });
 });
 ```
 
-(`escalateLevelForWarnings`は既にファイル内でimport済みのものを使う)
+(`RAIN_CAUTION_THRESHOLD_MM`・`RAIN_DANGER_THRESHOLD_MM`をファイル先頭のimportに追加する)
 
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `npx vitest run src/features/hazard-map/warningEscalation.test.js`
-Expected: FAIL (`escalateLevelForRainfall` is not defined)
+Expected: FAIL(`RAIN_CAUTION_THRESHOLD_MM`等が未定義、または3引数目が無視される)
 
-- [ ] **Step 3: Implement `escalateLevelForRainfall` in `warningEscalation.js`**
+- [ ] **Step 3: Extend `escalateLevelForWarnings` in `warningEscalation.js`**
 
-`escalateLevelForWarnings`と同じ構造にする:
+既存の`escalateLevelForWarnings(level, warningState)`を次のように書き換える
+(ロジックは1回の評価パスのまま、各段の条件に雨量のOR条件を追加するだけ):
 
 ```js
 export const RAIN_CAUTION_THRESHOLD_MM = 20;
 export const RAIN_DANGER_THRESHOLD_MM = 50;
 
-export function escalateLevelForRainfall(level, rainfall1hMm) {
+// 警報の有無(ForWarnings)に加えて、実測1時間雨量(rainfall1hMm、デフォルト0=未取得/影響なし)
+// も同じ1回の評価パスで見る。関数を分けて順に適用すると、どちらの信号がどちらの段を先に
+// 満たすかで最終結果が変わってしまう(合成順序に依存してしまう)ため、あえて1つの関数内で
+// 両方の信号をORで評価する。
+export function escalateLevelForWarnings(level, warningState, rainfall1hMm = 0) {
   if (level === 'danger') return 'danger';
   let result = level;
-  if (rainfall1hMm >= RAIN_CAUTION_THRESHOLD_MM && result === 'unknown') {
+  if (result === 'unknown' && (warningState.heavyRain || rainfall1hMm >= RAIN_CAUTION_THRESHOLD_MM)) {
     result = 'caution';
   }
-  if (rainfall1hMm >= RAIN_DANGER_THRESHOLD_MM && result === 'caution') {
+  if (
+    result === 'caution' &&
+    (warningState.flood || warningState.landslide || rainfall1hMm >= RAIN_DANGER_THRESHOLD_MM)
+  ) {
     result = 'danger';
   }
   return result;
@@ -208,13 +232,13 @@ export function escalateLevelForRainfall(level, rainfall1hMm) {
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run src/features/hazard-map/warningEscalation.test.js`
-Expected: PASS(既存のテスト + 新規6件すべて)
+Expected: PASS(既存のテスト全件 + 新規7件すべて)
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/features/hazard-map/warningEscalation.js src/features/hazard-map/warningEscalation.test.js
-git commit -m "feat: add rainfall-amount escalation alongside warning escalation"
+git commit -m "feat: factor rainfall amount into escalateLevelForWarnings"
 ```
 
 ---
@@ -258,6 +282,10 @@ git commit -m "feat: add useRainfall hook polling JMA AMeDAS Kurume station"
 
 ### Task 4: `HazardMapView.jsx`への統合
 
+> **Task 2のルーリングに伴う変更:** Task 2は当初案の2関数(`escalateLevelForWarnings`→
+> `escalateLevelForRainfall`を順に適用)から、`escalateLevelForWarnings(level, warningState, rainfall1hMm = 0)`
+> という**1つの関数に両方の信号を渡す**方式に変わった。以下のStep 2はこれを反映済み。
+
 **Files:**
 - Modify: `src/features/hazard-map/HazardMapView.jsx:12`(import行)
 - Modify: `src/features/hazard-map/HazardMapView.jsx:276-283`(危険度の合成)
@@ -266,7 +294,7 @@ git commit -m "feat: add useRainfall hook polling JMA AMeDAS Kurume station"
 **Interfaces:**
 - Consumes:
   - `useRainfall` from `./useRainfall.js`(Task 3)
-  - `escalateLevelForRainfall` from `./warningEscalation.js`(Task 2)
+  - `escalateLevelForWarnings(level, warningState, rainfall1hMm = 0)` from `./warningEscalation.js`(Task 2、拡張後のシグネチャ)
 
 - [ ] **Step 1: Update imports (line 12 付近)**
 
@@ -275,16 +303,13 @@ git commit -m "feat: add useRainfall hook polling JMA AMeDAS Kurume station"
 import { useWarnings } from './useWarnings.js';
 import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings } from './warningEscalation.js';
 ```
-の下に、以下を追加する:
+の下に、以下を追加する(`escalateLevelForWarnings`の呼び出し側のimport文自体は変更不要。
+シグネチャが拡張されただけで、名前・importパスは変わっていない):
 ```js
 import { useRainfall } from './useRainfall.js';
 ```
-`escalateLevelForRainfall`は既存の`warningEscalation.js`からのimportに追加する:
-```js
-import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, escalateLevelForRainfall } from './warningEscalation.js';
-```
 
-- [ ] **Step 2: Compose rainfall escalation after warning escalation (lines 276-283)**
+- [ ] **Step 2: Pass rainfall into the warning escalation call (lines 276-283)**
 
 現在のコード:
 ```js
@@ -304,15 +329,11 @@ import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, escala
     : { level: 'unknown', matchedZone: null };
   const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
   const { rainfall1hMm } = useRainfall();
-  const levelAfterWarnings = position
-    ? escalateLevelForWarnings(baseDanger.level, warningState)
-    : baseDanger.level;
-  const levelAfterRainfall = position
-    ? escalateLevelForRainfall(levelAfterWarnings, rainfall1hMm ?? 0)
-    : levelAfterWarnings;
   const danger = {
     ...baseDanger,
-    level: levelAfterRainfall,
+    level: position
+      ? escalateLevelForWarnings(baseDanger.level, warningState, rainfall1hMm ?? 0)
+      : baseDanger.level,
   };
 ```
 (`useRainfall()`の呼び出しはReact Hooksのルール上、コンポーネント内のトップレベルで
