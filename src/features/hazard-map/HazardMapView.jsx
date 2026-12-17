@@ -10,6 +10,7 @@ import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js'
 import { groupZonesForRendering } from './zoneRenderGroups.js';
 import { useWarnings } from './useWarnings.js';
 import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings } from './warningEscalation.js';
+import { useRainfall } from './useRainfall.js';
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -277,9 +278,12 @@ export default function HazardMapView() {
     ? assessDangerAtPoint(position.lat, position.lng, allZones)
     : { level: 'unknown', matchedZone: null };
   const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
+  const { rainfall1hMm } = useRainfall();
   const danger = {
     ...baseDanger,
-    level: position ? escalateLevelForWarnings(baseDanger.level, warningState) : baseDanger.level,
+    level: position
+      ? escalateLevelForWarnings(baseDanger.level, warningState, rainfall1hMm ?? 0)
+      : baseDanger.level,
   };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
@@ -380,6 +384,12 @@ export default function HazardMapView() {
             気象庁が大雨警報・洪水警報・土砂災害警戒情報を発表している場合は
             危険度バッジに反映されますが、これは判定を引き上げる方向にのみ
             働くもので、警報が出ていないことが安全を意味するわけではありません。
+            {rainfall1hMm != null
+              ? `久留米アメダスの現在の1時間雨量: ${rainfall1hMm}mm。`
+              : '久留米アメダスの雨量情報: 取得できませんでした。'}
+            1時間雨量が20mm以上で注意、50mm以上で危険に引き上げられますが、
+            これも警報と同様に判定を引き上げる方向にのみ働くもので、雨量が
+            取得できない・少ないことが安全を意味するわけではありません。
             実際の河川水位とは依然として連携していません。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
