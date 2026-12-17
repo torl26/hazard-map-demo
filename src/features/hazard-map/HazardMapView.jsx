@@ -9,7 +9,7 @@ import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
 import { groupZonesForRendering } from './zoneRenderGroups.js';
 import { useWarnings } from './useWarnings.js';
-import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings } from './warningEscalation.js';
+import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
 
 const LEVEL_STYLE = {
@@ -274,17 +274,17 @@ export default function HazardMapView() {
   // とき(=floodZones取得完了時)のみ構築し直す。GPS位置の更新では作り直さない。
   const zoneGridIndex = useMemo(() => buildZoneGridIndex(zonesWithBbox), [zonesWithBbox]);
 
-  const baseDanger = position
-    ? assessDangerAtPoint(position.lat, position.lng, allZones)
-    : { level: 'unknown', matchedZone: null };
   const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
   const { rainfall1hMm } = useRainfall();
-  const danger = {
-    ...baseDanger,
-    level: position
-      ? escalateLevelForWarnings(baseDanger.level, warningState, rainfall1hMm ?? 0)
-      : baseDanger.level,
-  };
+  let dangerLevel = 'unknown';
+  if (position) {
+    dangerLevel = isWithinKurumeBbox(position.lat, position.lng)
+      // 久留米市内: 浸水区域データは使わず、雨量・警報だけで判定する
+      ? escalateLevelForWarnings('unknown', warningState, rainfall1hMm ?? 0)
+      // 久留米市外: 従来通り浸水区域データだけで判定する
+      : assessDangerAtPoint(position.lat, position.lng, allZones).level;
+  }
+  const danger = { level: dangerLevel };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
   // 危険エリアで塞がれた道路区間を除いた経路探索用グラフ。危険エリアの空間インデックス
@@ -364,33 +364,36 @@ export default function HazardMapView() {
             </button>
           </div>
           <p style={styles.infoText}>
-            ブラウザの位置情報から現在地を取得し、あらかじめ用意した危険エリアと
-            照合して、今いる場所の危険度をリアルタイムに表示します。
+            ブラウザの位置情報から現在地を取得し、今いる場所の危険度を
+            リアルタイムに表示します。危険度バッジの判定方法は、久留米市内と
+            市外とで異なります。
           </p>
           <p style={styles.infoText}>
             地図上の色分けの意味:
           </p>
           <ul style={styles.infoList}>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 想定浸水深3m以上の区域内</li>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 想定浸水深3m未満の区域内</li>
-            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 想定区域外、または現在地を未取得</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.danger.color }} />危険 — 久留米市外: 想定浸水深3m以上の区域内 / 久留米市内: 雨量・警報が強い基準に達している</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.caution.color }} />注意 — 久留米市外: 想定浸水深3m未満の区域内 / 久留米市内: 雨量・警報が弱い基準に達している</li>
+            <li><span style={{ ...styles.infoDot, background: LEVEL_STYLE.unknown.color }} />判定エリア外 — 久留米市外で想定区域外、または現在地を未取得</li>
             <li><span style={{ ...styles.infoDot, background: SHELTER_DOT_OPTIONS.fillColor }} />避難所 — 久留米市周辺の指定避難所(緑丸がやや大きいものは現在地から最寄りの安全な避難所)</li>
           </ul>
           <p style={styles.infoNote}>
-            ※ 表示されている危険エリアは、国土数値情報（国土交通省の公開データ）
-            による久留米市周辺の河川（筑後川本流を含む）の洪水浸水想定区域です。
-            危険/注意の判定は浸水深ランクによる簡易な割り当てであり、実際の
-            避難判断に使える精度の危険度評価ではありません。久留米市を対象に、
-            気象庁が大雨警報・洪水警報・土砂災害警戒情報を発表している場合は
-            危険度バッジに反映されますが、これは判定を引き上げる方向にのみ
-            働くもので、警報が出ていないことが安全を意味するわけではありません。
+            ※ 久留米市内にいるときは、危険度バッジは地図上に表示されている
+            浸水想定区域データを使わず、実測の雨量と気象庁の警報だけで決まります。
             {rainfall1hMm != null
               ? `久留米アメダスの現在の1時間雨量: ${rainfall1hMm}mm。`
               : '久留米アメダスの雨量情報: 取得できませんでした。'}
-            1時間雨量が20mm以上で注意、50mm以上で危険に引き上げられますが、
-            これも警報と同様に判定を引き上げる方向にのみ働くもので、雨量が
-            取得できない・少ないことが安全を意味するわけではありません。
-            実際の河川水位とは依然として連携していません。
+            1時間雨量が20mm以上、または大雨警報が発表中で「注意」、
+            1時間雨量が50mm以上、または洪水警報・土砂災害警戒情報が発表中で
+            「危険」になります。雨量・警報の情報が取得できない、または弱い・
+            出ていないことは「安全」を意味するわけではなく、その場合バッジは
+            「判定エリア外」のままです。一方、久留米市外にいるときは、
+            地図上に表示している国土数値情報（国土交通省の公開データ）による
+            久留米市周辺の河川（筑後川本流を含む）の洪水浸水想定区域データを
+            使い、想定浸水深ランクによる簡易な割り当て（3m以上で危険、
+            3m未満で注意）で判定します。こちらも実際の避難判断に使える精度の
+            危険度評価ではありません。どちらの場合も、実際の河川水位とは
+            連携していません。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
