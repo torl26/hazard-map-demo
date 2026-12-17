@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const DEFAULT_POLL_INTERVAL_MS = 3 * 60 * 1000;
 
