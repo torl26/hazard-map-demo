@@ -9,6 +9,7 @@ import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { useWarnings } from './useWarnings.js';
 import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
+import { parseTestOverrides } from './testScenario.js';
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -167,8 +168,18 @@ export default function HazardMapView() {
 
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
-  const warningState = getAreaWarningState(warnings, KURUME_AREA_CODE);
-  const { rainfall1hMm } = useRainfall();
+  // 開発時に、実際の雨を待たずに「大雨が降っている」状況をURLクエリパラメータで
+  // 再現してテストできるようにする(例: ?rain=60&flood=1)。本番ビルドでは
+  // import.meta.env.DEVがfalseになるため無効(ユーザーがURLで危険度を偽装できないようにする)。
+  const testOverrides = import.meta.env.DEV ? parseTestOverrides(window.location.search) : {};
+  const { rainfall1hMm: fetchedRainfall1hMm } = useRainfall();
+  const rainfall1hMm = testOverrides.rain !== undefined ? testOverrides.rain : fetchedRainfall1hMm;
+  const warningState = {
+    ...getAreaWarningState(warnings, KURUME_AREA_CODE),
+    ...(testOverrides.heavyRain !== undefined ? { heavyRain: testOverrides.heavyRain } : {}),
+    ...(testOverrides.flood !== undefined ? { flood: testOverrides.flood } : {}),
+    ...(testOverrides.landslide !== undefined ? { landslide: testOverrides.landslide } : {}),
+  };
   let dangerLevel = 'unknown';
   if (position) {
     dangerLevel = isWithinKurumeBbox(position.lat, position.lng)
