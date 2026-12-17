@@ -4,7 +4,7 @@
 
 **Goal:** 久留米アメダス(観測点ID `82306`)の直近1時間雨量をブラウザから直接取得し、既存の危険度バッジ(浸水区域+JMA警報)にしきい値ベースでさらに反映する。
 
-**Architecture:** 気象庁のアメダス公開JSON(CORS開放済み、サーバーポーラー不要)をポーリングする新規フック`useRainfall.js`を追加し、レスポンスの検証・変換は`rainfallData.js`の純粋関数に切り出す。しきい値判定は既存の`warningEscalation.js`に`escalateLevelForRainfall`として追加し、`HazardMapView.jsx`で既存の「浸水区域→警報」の合成に続けて適用する。
+**Architecture:** 気象庁のアメダス公開JSON(CORS開放済み、サーバーポーラー不要)をポーリングする新規フック`useRainfall.js`を追加し、レスポンスの検証・変換は`rainfallData.js`の純粋関数に切り出す。しきい値判定は既存の`warningEscalation.js`の`escalateLevelForWarnings(level, warningState, rainfall1hMm = 0)`を拡張する形で組み込み、警報と雨量の両方の信号を1回の評価パスで見ることで合成順序に依存しない結果を得る(別関数を順に適用する方式は不採用。詳細はTask 2のRuling参照)。`HazardMapView.jsx`では、この拡張済み関数の呼び出しに雨量の値を渡す。
 
 **Tech Stack:** React, Vite, Vitest(既存プロジェクトの構成をそのまま使用。新規npm依存は追加しない)
 

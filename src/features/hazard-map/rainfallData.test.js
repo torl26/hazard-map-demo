@@ -19,6 +19,23 @@ describe('isStale', () => {
     const now = new Date('2026-12-17T12:40:00+09:00').getTime();
     expect(isStale(latest, now)).toBe(true);
   });
+
+  it('works correctly with a pre-trimmed string, as the hook-level fetch boundary must provide (neither isStale nor toAmedasTimestamp trims internally; a real latest_time.txt response commonly has a trailing newline, which makes Date.parse return NaN and isStale incorrectly report stale forever)', () => {
+    const latestWithTrailingNewline = '2026-12-17T12:40:00+09:00\n';
+    const trimmed = latestWithTrailingNewline.trim();
+    const now = new Date('2026-12-17T12:50:00+09:00').getTime();
+
+    // Untrimmed input breaks isStale: Date.parse(...) returns NaN for the
+    // trailing-newline string, so isStale fails safe to `true` even though the
+    // timestamp is actually fresh. This is the bug the hook-level trim fixes.
+    expect(isStale(latestWithTrailingNewline, now)).toBe(true);
+
+    // Once trimmed (as useRainfall.js does immediately after reading the response
+    // text, before passing it to either downstream function), isStale correctly
+    // reports fresh, and toAmedasTimestamp produces the expected map-file timestamp.
+    expect(isStale(trimmed, now)).toBe(false);
+    expect(toAmedasTimestamp(trimmed)).toBe('20261217124000');
+  });
 });
 
 describe('extractValidatedRainfall1hMm', () => {

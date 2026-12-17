@@ -21,6 +21,7 @@ export function useRainfall(pollIntervalMs = DEFAULT_POLL_INTERVAL_MS) {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.text();
         })
+        .then(text => text.trim())
         .then(latestTimeText => {
           if (cancelled) return;
 
