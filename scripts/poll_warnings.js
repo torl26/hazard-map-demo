@@ -69,12 +69,18 @@ async function fetchText(url) {
 
 // Runs one poll. On any failure the error is logged and the existing
 // warnings.json is left untouched, so the last known state stays in place.
+// A feed with no current VPWW53 bulletin for the office is a normal,
+// frequent outcome (it only lists recently-updated bulletins, so quiet
+// weather means no entry), not a real error, so this never signals CI
+// failure for that case — only logs and moves on, same as in long-running
+// mode.
 async function pollOnce() {
   try {
     const feedText = await fetchText(FEED_URL);
     const documentUrl = findLatestDocumentUrl(feedText, OFFICE_CODE);
     if (!documentUrl) {
-      throw new Error(`No VPWW53 bulletin for office ${OFFICE_CODE} in feed`);
+      console.log(`No VPWW53 bulletin for office ${OFFICE_CODE} in feed right now; keeping existing ${OUTPUT_PATH}`);
+      return;
     }
     const documentText = await fetchText(documentUrl);
     const result = parseMunicipalityWarnings(documentText, AREA_CODE);
@@ -87,6 +93,12 @@ async function pollOnce() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  pollOnce();
-  setInterval(pollOnce, POLL_INTERVAL_MS);
+  if (process.argv.includes('--once')) {
+    // CIなど、常駐プロセスを置けない環境向け。1回だけ実行して終了する
+    // (setIntervalで回し続けると、ジョブがいつまでも終了しなくなるため)。
+    pollOnce();
+  } else {
+    pollOnce();
+    setInterval(pollOnce, POLL_INTERVAL_MS);
+  }
 }

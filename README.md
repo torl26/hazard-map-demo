@@ -76,14 +76,23 @@ npm run poll-warnings
 
 気象庁の気象警報フィード(VPWW53、福岡県)を10分間隔でポーリングし、久留米市
 エリアの大雨警報・洪水警報・土砂災害警戒情報の有無を`public/warnings.json`に
-書き出し続けるCLIスクリプト(`scripts/poll_warnings.js`)。アプリ側の危険度バッジに
-警報を反映させるには、`npm run dev`(または本番でアプリを配信するプロセス)と
-**並行して**このプロセスを動かし続ける必要がある。止めると`warnings.json`の内容が
-そのまま固まり、アプリは古い警報状態を表示し続ける。
+書き出し続けるCLIスクリプト(`scripts/poll_warnings.js`)。常駐プロセスを置ける
+環境(自前サーバー等)では、アプリ側の危険度バッジに警報を反映させるために
+`npm run dev`(または本番でアプリを配信するプロセス)と**並行して**このプロセスを
+動かし続ける必要がある。止めると`warnings.json`の内容がそのまま固まり、アプリは
+古い警報状態を表示し続ける。
 
-`public/warnings.json`は実行時に生成される動的なファイルであり、
-`floodZones.json`・`roadGraph.json`・`shelters.json`のようなビルド時の静的データ
-ではないため、`.gitignore`で除外しておりgitリポジトリには含まれない。
+`npm run poll-warnings -- --once`(`node scripts/poll_warnings.js --once`)は、
+常駐させず1回だけ実行してすぐ終了するモード。Vercel/Netlifyのような静的
+ホスティング(サーバーに常駐プロセスを置けない)向けに、`.github/workflows/
+poll-warnings.yml`がGitHub Actionsのcron(10分おき)でこれを実行し、
+`public/warnings.json`が変化していればbotコミット・pushする。push時に
+ホスティング側の自動デプロイが走るため、結果的に警報データが定期更新される。
+
+この仕組み上、`public/warnings.json`はビルド時の静的データと同様にgit管理する
+(botが定期的にコミットし続ける前提のため、`.gitignore`では除外していない)。
+初期状態は警報なしのシードファイルをコミットしてあり、以降はActionsの
+コミットで更新され続ける。
 
 ## プロジェクト構成
 
@@ -193,12 +202,16 @@ public/
   防災判断・避難判断に使える精度の危険度評価ではない
 - 気象警報(久留米市対象の大雨警報・洪水警報・土砂災害警戒情報)は危険度バッジに
   反映されるが、河川水位など他の外部リアルタイム災害データとはまだ連携していない
-- `npm run build`は`public/`配下をそのまま`dist/`にコピーするため、ビルド時点で
-  `public/warnings.json`に書かれていた警報スナップショットがそのまま本番ビルドに
-  焼き付き、以後更新されなくなる(例えば`flood: true`の状態でビルドすると、
-  デプロイ後ずっと危険表示のままになる)。`warnings.json`はビルド成果物に含めず、
-  本番でも`npm run poll-warnings`を常時動かしてアプリと同じ場所に配信する運用に
-  する必要がある
+- `npm run build`は`public/`配下をそのまま`dist/`にコピーするため、ビルド時点の
+  `public/warnings.json`の中身がそのままビルドに焼き付く。自前サーバー等で
+  `npm run poll-warnings`を常時動かして配信する運用ならこれは問題にならないが、
+  Vercel/Netlifyのような静的ホスティングでビルド1回きりにすると、以後
+  `warnings.json`が更新されなくなる(例えば`flood: true`の状態でビルドすると、
+  デプロイ後ずっと危険表示のままになる)。これを避けるため、`.github/workflows/
+  poll-warnings.yml`がGitHub Actionsのcronで定期的に再ポーリング・再コミットし、
+  push経由でホスティング側の自動再デプロイを誘発する運用にしている
+  (10分おき。頻度を上げるとホスティング側のビルド時間/デプロイ回数の上限を
+  圧迫する可能性があるため、必要に応じて調整する)
 - `react-leaflet`/`@react-leaflet/core`はHippocratic License 2.1で配布されており、
   OSI承認オープンソースライセンスではない。一般公開する前に確認が必要
 - OpenStreetMapの標準タイルサーバーは個人・低頻度の利用を想定した無料サービスで、
