@@ -27,3 +27,44 @@ export function parseTestOverrides(search) {
 
   return result;
 }
+
+// 開発用シナリオ切替UI(HazardMapView.jsx)向けの、名前付きシナリオ一覧。
+// 実際に大雨が降るのを待たずに、危険度バッジ・避難所ルートの挙動を
+// 代表的な状況で確認できるようにするためのもの。
+// 各overridesはparseTestOverridesが返す形と揃えてあり、toQueryString()で
+// 生成したクエリ文字列をparseTestOverridesに渡すと同じoverridesが得られる
+// (=このURLに遷移すれば同じ状況を再現できる)。
+export const TEST_SCENARIOS = [
+  {
+    id: 'real',
+    label: '実測(オーバーライドなし)',
+    overrides: {},
+    toQueryString() {
+      return '';
+    },
+  },
+  {
+    id: 'normal',
+    label: '平常(雨量0mm・警報なし)',
+    overrides: { rain: 0, heavyRain: false, flood: false, landslide: false },
+    toQueryString() {
+      return '?rain=0&heavyRain=0&flood=0&landslide=0';
+    },
+  },
+  {
+    id: 'caution',
+    label: '注意(雨量25mm・大雨警報あり)',
+    overrides: { rain: 25, heavyRain: true, flood: false, landslide: false },
+    toQueryString() {
+      return '?rain=25&heavyRain=1&flood=0&landslide=0';
+    },
+  },
+  {
+    id: 'danger',
+    label: '危険(雨量55mm・洪水/土砂災害警戒あり)',
+    overrides: { rain: 55, heavyRain: true, flood: true, landslide: true },
+    toQueryString() {
+      return '?rain=55&heavyRain=1&flood=1&landslide=1';
+    },
+  },
+];

@@ -9,7 +9,7 @@ import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
 import { useWarnings } from './useWarnings.js';
 import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
-import { parseTestOverrides } from './testScenario.js';
+import { parseTestOverrides, TEST_SCENARIOS } from './testScenario.js';
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -118,6 +118,7 @@ export default function HazardMapView() {
   const { position, status, errorMessage, retry } = useGeolocation();
   const { warnings } = useWarnings();
   const [showInfo, setShowInfo] = useState(false);
+  const [showScenarios, setShowScenarios] = useState(false);
   const [floodZones, setFloodZones] = useState([]);
   const [floodZonesStatus, setFloodZonesStatus] = useState('loading'); // 'loading' | 'done' | 'error'
 
@@ -172,6 +173,9 @@ export default function HazardMapView() {
   // 再現してテストできるようにする(例: ?rain=60&flood=1)。本番ビルドでは
   // import.meta.env.DEVがfalseになるため無効(ユーザーがURLで危険度を偽装できないようにする)。
   const testOverrides = import.meta.env.DEV ? parseTestOverrides(window.location.search) : {};
+  const activeScenarioId = TEST_SCENARIOS.find(
+    s => JSON.stringify(s.overrides) === JSON.stringify(testOverrides)
+  )?.id;
   const { rainfall1hMm: fetchedRainfall1hMm } = useRainfall();
   const rainfall1hMm = testOverrides.rain !== undefined ? testOverrides.rain : fetchedRainfall1hMm;
   const warningState = {
@@ -244,6 +248,16 @@ export default function HazardMapView() {
         <span className="danger-badge" style={{ ...styles.badge, background: dangerStyle.color }}>
           {dangerStyle.badge}
         </span>
+        {import.meta.env.DEV && (
+          <button
+            className="scenario-btn"
+            style={styles.infoBtn}
+            onClick={() => setShowScenarios(v => !v)}
+            aria-label="開発用テストシナリオ"
+          >
+            🧪
+          </button>
+        )}
         <button
           className="info-btn"
           style={styles.infoBtn}
@@ -253,6 +267,42 @@ export default function HazardMapView() {
           ⓘ
         </button>
       </div>
+
+      {import.meta.env.DEV && showScenarios && (
+        <div className="scenario-panel" style={styles.infoPanel}>
+          <div style={styles.infoHeader}>
+            <p style={styles.infoTitle}>テストシナリオ(開発用)</p>
+            <button
+              className="scenario-close-x"
+              style={styles.infoCloseX}
+              onClick={() => setShowScenarios(false)}
+              aria-label="閉じる"
+            >
+              ×
+            </button>
+          </div>
+          <p style={styles.infoText}>
+            実際の雨を待たずに、雨量・警報の状況を切り替えて危険度バッジや
+            避難所ルートの挙動を確認できます(本番ビルドには含まれません)。
+          </p>
+          <div style={styles.scenarioList}>
+            {TEST_SCENARIOS.map(scenario => (
+              <button
+                key={scenario.id}
+                style={{
+                  ...styles.scenarioItemBtn,
+                  ...(activeScenarioId === scenario.id ? styles.scenarioItemBtnActive : {}),
+                }}
+                onClick={() => {
+                  window.location.search = scenario.toQueryString();
+                }}
+              >
+                {scenario.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {showInfo && (
         <div className="info-panel" style={styles.infoPanel}>
@@ -418,6 +468,15 @@ const styles = {
   infoCloseBtn: {
     width: '100%', padding: '10px 14px', background: '#334155', color: '#fff',
     border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 14,
+  },
+  scenarioList: { display: 'flex', flexDirection: 'column', gap: 8 },
+  scenarioItemBtn: {
+    width: '100%', padding: '10px 14px', background: '#1e293b', color: '#e2e8f0',
+    border: '1px solid #334155', borderRadius: 8, cursor: 'pointer', fontWeight: 600,
+    fontSize: 13, textAlign: 'left',
+  },
+  scenarioItemBtnActive: {
+    background: '#2563eb', borderColor: '#2563eb', color: '#fff',
   },
   statusStack: { display: 'flex', flexDirection: 'column' },
   banner: {
