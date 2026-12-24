@@ -14,8 +14,19 @@
 - `react-leaflet` + `leaflet` + OpenStreetMap標準タイルによる実地図表示
 - ブラウザのGeolocation API(`watchPosition`)による現在地のリアルタイム追跡、
   地図上への現在地マーカー表示
-- 現在地と危険エリア(円・多角形)を照合し、その場の危険度を
-  「危険/注意/判定エリア外」の3段階でバッジ表示(判定自体は全件データが対象)
+- 現在地の危険度を「危険/注意/判定エリア外」の3段階でバッジ表示。判定方法は
+  久留米市内と市外で異なる
+  - **久留米市内**: 浸水想定区域データは使わず、久留米アメダスの実測1時間雨量と
+    気象庁の気象警報(大雨警報・洪水警報・土砂災害警戒情報)だけで判定する。
+    1時間雨量20mm以上または大雨警報で「注意」、50mm以上または洪水警報・
+    土砂災害警戒情報で「危険」(警報・雨量は危険度を引き上げる方向にのみ働き、
+    出ていない=安全を意味しない)
+  - **久留米市外**: 従来通り、現在地と危険エリア(円・多角形)を照合し、
+    浸水想定深ランクによる危険度で判定する(判定自体は全件データが対象)
+- 浸水想定区域を久留米市内外問わず地図全体に薄い色(赤・オレンジ)で表示する。
+  久留米市内の区域は固定の浸水想定深ランクではなく、バッジと同じ基準(今の雨量・
+  警報)に連動した色で塗る(大雨になるほど赤くなる)。久留米市外の区域は
+  浸水想定深ランクによる固定の色分け
 - 危険エリアの地図上への描画は、現在表示中の範囲(+余白)に重なるものだけに絞り込む。
   約14.7万件を常に全部描画しようとするとブラウザが応答不能になるため、
   パン・ズームのたびに表示範囲を取り直して絞り込みをやり直す
@@ -55,12 +66,17 @@ npm test
 
 `dangerAssessment.js`(円・多角形の判定ロジック)、`hazardZones.js`(固定データの
 形式チェック)、`zoneBbox.js`(バウンディングボックス計算・矩形重なり判定)、
-`routing.js`(避難所ルート探索の各関数)、`useGeolocation.js`の2つの
-純粋ヘルパー関数(`isGeolocationSupported`・`describeGeolocationError`)、および
-`scripts/`配下の生データ変換ロジック(`build_flood_zones.js`・`fetch_roads.js`・
-`build_road_graph.js`・`build_shelters.js`)を対象にした単体テスト。フック本体
-(`watchPosition`とのやり取り)と地図UI(`HazardMapView.jsx`)は対象外で、ブラウザでの
-手動確認とする方針(実機のGPS・DOM依存の挙動は自動テストで再現しづらいため)。
+`zoneRenderGroups.js`(表示範囲内zoneのレイヤーグループ化)、
+`routing.js`(避難所ルート探索の各関数)、`warningEscalation.js`(警報エリア状態の
+抽出・雨量/警報による危険度引き上げ)、`rainfallData.js`(アメダス観測値の
+解析・鮮度判定)、`testScenario.js`(開発用テストシナリオ・URLクエリ上書きの
+組み立て)、`useGeolocation.js`の2つの純粋ヘルパー関数(`isGeolocationSupported`・
+`describeGeolocationError`)、および`scripts/`配下の生データ変換ロジック
+(`build_flood_zones.js`・`fetch_roads.js`・`build_road_graph.js`・
+`build_shelters.js`)を対象にした単体テスト。フック本体(`watchPosition`・
+`useRainfall`・`useWarnings`のポーリング処理)と地図UI(`HazardMapView.jsx`)は
+対象外で、ブラウザでの手動確認とする方針(実機のGPS・DOM依存の挙動や定期fetchは
+自動テストで再現しづらいため)。
 
 ### ビルド
 
@@ -100,6 +116,7 @@ poll-warnings.yml`がGitHub Actionsのcron(10分おき)でこれを実行し、
 src/main.jsx                            エントリーポイント(HazardMapViewを直接レンダリング)
 src/features/hazard-map/
   HazardMapView.jsx                     画面本体: 地図・現在地マーカー・危険エリア・危険度バッジ
+  HomeScreen.jsx                        起動時のホーム画面(使い方・色分けの凡例・データ出典の説明)
   useGeolocation.js                     navigator.geolocation.watchPositionをラップしたフック
   useGeolocation.test.js                上記の純粋ヘルパー関数のテスト
   hazardZones.js                        架空のテスト用危険エリアデータ(現在は空配列)
@@ -110,9 +127,25 @@ src/features/hazard-map/
                                          (zoneBbox・bboxesOverlap・zonesIntersectingBounds・
                                          excludeZonesOverlappingBounds)
   zoneBbox.test.js                      上記のテスト
+  zoneRenderGroups.js                   表示範囲内zoneをレベルごとのマルチポリゴン/円に
+                                         グループ化する純粋関数(groupZonesForRendering)
+  zoneRenderGroups.test.js              上記のテスト
   routing.js                            現在地から最寄りの安全な避難所までの経路を求める純粋関数
                                          (findNearestNode・isEdgeBlocked・buildSafeRoutingGraph・findSafeRoute)
   routing.test.js                       上記のテスト
+  rainfallData.js                       気象庁アメダスの観測値(久留米)を解析・検証する純粋関数
+                                         (観測所番号定数・toAmedasTimestamp・isStale・
+                                         extractValidatedRainfall1hMm)
+  rainfallData.test.js                  上記のテスト
+  useRainfall.js                        久留米アメダスの1時間雨量を定期的にfetchするフック
+  warningEscalation.js                  警報エリア状態の抽出・久留米市bbox判定・雨量/警報による
+                                         危険度引き上げ(getAreaWarningState・isWithinKurumeBbox・
+                                         escalateLevelForWarnings)
+  warningEscalation.test.js             上記のテスト
+  useWarnings.js                        public/warnings.jsonを定期的にfetchするフック
+  testScenario.js                       開発用テストシナリオ・URLクエリ上書き(雨量・警報・
+                                         テスト位置)の解析・組み立て(本番ビルドでは無効)
+  testScenario.test.js                  上記のテスト
 scripts/
   build_flood_zones.js                  国土数値情報の生GeoJSONをfloodZones.jsonに変換するCLIスクリプト
   build_flood_zones.test.js             上記の変換ロジックのテスト
@@ -188,20 +221,50 @@ public/
 (道路網・危険エリア読込時に1回だけ行う重い前処理)は実データで平均約1.4秒程度
 (マシン負荷により単発計測では1秒台半ばから2秒台まで振れることがある)。
 
-外部のリアルタイム災害データのうち、気象庁の気象警報(久留米市を対象に大雨警報・
-洪水警報・土砂災害警戒情報)は`scripts/poll_warnings.js`が定期的にポーリングして
-`public/warnings.json`に書き出し、アプリ側(`useWarnings.js`)がそれをポーリングして
-危険度バッジに反映する(詳細は後述の「気象警報ポーリング」を参照)。ただしこれは
-判定を引き上げる方向にのみ働くもので、警報が出ていないことが安全を意味するわけ
-ではない。河川水位との連携は、この基盤ができた後の別サブプロジェクトとして扱う
-予定で、現時点では未実装。
+久留米市内の通行可否判定は、危険度バッジ・地図の塗り色と同じ基準(`kurumeRainLevel`
+=今の雨量・警報から判定した危険度)に連動している。`kurumeRainLevel`が「危険」の
+ときだけ久留米市内の浸水想定区域を通行不可として扱い、それ以外(「注意」「判定エリア
+外」)のときは久留米市内を通行可とする(`excludeZonesOverlappingBounds`で除外)。
+久留米市外は雨量・警報データが無いため、従来通り常に通行不可のまま。この判定基準が
+変わる(「危険」をまたぐ)たびに`buildSafeRoutingGraph`を作り直すため、約1.4秒の
+再計算が雨量ポーリングのたびではなく閾値をまたいだときだけ走る。
+
+外部のリアルタイム災害データとして、以下の2種類を使う。いずれも判定を引き上げる
+方向にのみ働くもので、出ていない・取得できないことが安全を意味するわけではない。
+
+- **気象警報**(久留米市を対象に大雨警報・洪水警報・土砂災害警戒情報) —
+  `scripts/poll_warnings.js`が気象庁の警報フィードを定期的にポーリングして
+  `public/warnings.json`に書き出し、アプリ側(`useWarnings.js`)がそれをポーリングして
+  危険度バッジに反映する(詳細は後述の「気象警報ポーリング」を参照)
+- **実測雨量**(久留米アメダスの1時間雨量) — アプリ側(`useRainfall.js`)が
+  気象庁の`latest_time.txt`(最新観測時刻)・アメダス観測値API
+  (`https://www.jma.go.jp/bosai/amedas/data/map/<timestamp>.json`)を既定5分間隔で
+  直接fetchし、久留米観測所(観測所番号`82306`)の1時間雨量を取得する。観測時刻が
+  既定30分より古い場合は更新停止とみなしエラー扱いにする(`isStale`)。品質フラグが
+  立っている値・欠測は採用しない(`extractValidatedRainfall1hMm`)
+
+これら2つを`escalateLevelForWarnings`で合成し、久留米市内の危険度バッジ・地図の
+塗り色・避難所ルートの通行可否判定に反映する(前述の`kurumeRainLevel`)。
+河川水位との連携は、この基盤ができた後の別サブプロジェクトとして扱う予定で、
+現時点では未実装。
+
+開発時には、実際の雨や警報を待たずに動作確認できるよう、`import.meta.env.DEV`
+(本番ビルドでは無効)でのみ有効なテストツールを用意している。URLクエリパラメータ
+(`?rain=`・`?heavyRain=`・`?flood=`・`?landslide=`・`?lat=`&`?lng=`、詳細は
+`testScenario.js`のコメント参照)で雨量・警報・現在地を上書きできるほか、画面右上の
+🧪ボタンから、代表的な状況(`TEST_SCENARIOS`)への切り替えや、位置情報の許可なしで
+現在地を久留米市内の固定座標に切り替えるボタンをGUIで操作できる。
 
 ## 既知の制限・今後の課題
 
-- 浸水深ランクによる`danger`/`caution`の割り当ては簡易なものであり、実際の
-  防災判断・避難判断に使える精度の危険度評価ではない
-- 気象警報(久留米市対象の大雨警報・洪水警報・土砂災害警戒情報)は危険度バッジに
-  反映されるが、河川水位など他の外部リアルタイム災害データとはまだ連携していない
+- 浸水深ランクによる`danger`/`caution`の割り当て(久留米市外の判定)、および
+  雨量・警報のしきい値による判定(久留米市内の判定)はいずれも簡易なものであり、
+  実際の防災判断・避難判断に使える精度の危険度評価ではない
+- 久留米市の行政境界データを持たないため、`isWithinKurumeBbox`は緯度経度の矩形
+  (bbox)による近似で市内/市外を判定している。市境付近では実際の行政区域と
+  ずれることがある
+- 気象警報・実測雨量(久留米アメダス)は久留米市内の危険度バッジに反映されるが、
+  河川水位など他の外部リアルタイム災害データとはまだ連携していない
 - `npm run build`は`public/`配下をそのまま`dist/`にコピーするため、ビルド時点の
   `public/warnings.json`の中身がそのままビルドに焼き付く。自前サーバー等で
   `npm run poll-warnings`を常時動かして配信する運用ならこれは問題にならないが、

@@ -6,12 +6,12 @@ import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
-import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex, overrideZoneLevelsOverlappingBounds } from './zoneBbox.js';
+import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex, overrideZoneLevelsOverlappingBounds, excludeZonesOverlappingBounds } from './zoneBbox.js';
 import { groupZonesForRendering } from './zoneRenderGroups.js';
 import { useWarnings } from './useWarnings.js';
 import { KURUME_AREA_CODE, KURUME_BBOX, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
-import { parseTestOverrides, TEST_SCENARIOS } from './testScenario.js';
+import { parseTestOverrides, TEST_SCENARIOS, DEV_TEST_POSITION, withTestPosition } from './testScenario.js';
 
 const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
@@ -216,7 +216,7 @@ function ZoneOverlays({ zoneGridIndex, kurumeRainLevel }) {
 
 export default function HazardMapView() {
   const [showHome, setShowHome] = useState(true);
-  const { position, status, errorMessage, retry } = useGeolocation();
+  const { position: geoPosition, status, errorMessage, retry } = useGeolocation();
   const { warnings } = useWarnings();
   const [showInfo, setShowInfo] = useState(false);
   const [showScenarios, setShowScenarios] = useState(false);
@@ -285,6 +285,9 @@ export default function HazardMapView() {
   const activeScenarioId = TEST_SCENARIOS.find(
     s => JSON.stringify(s.overrides) === JSON.stringify(testOverrides)
   )?.id;
+  // 位置情報の許可なしでもバッジ・避難所ルートの挙動を確認できるようにする、
+  // 開発用のテスト位置上書き(?lat=..&lng=..)。実際のGPS取得値より優先する。
+  const position = testOverrides.position ?? geoPosition;
   const { rainfall1hMm: fetchedRainfall1hMm } = useRainfall();
   const rainfall1hMm = testOverrides.rain !== undefined ? testOverrides.rain : fetchedRainfall1hMm;
   const warningState = {
@@ -308,16 +311,27 @@ export default function HazardMapView() {
   const danger = { level: dangerLevel };
   const dangerStyle = LEVEL_STYLE[danger.level];
 
+  // 避難所ルートの通行可否判定に使うゾーンも、久留米市内については塗り色と同じ基準
+  // (kurumeRainLevel)に連動させる。「危険」のときだけ久留米市内の浸水想定区域を
+  // 通行不可にし、「注意」「判定エリア外」のときは久留米市内を通行可にする(従来通り
+  // 常時通行不可だと、雨が降っていないのにバッジが安全寄りでも遠回りを強いられて
+  // 矛盾するため)。久留米市外のゾーンは雨量データが無いため、従来通り常に通行不可のまま。
+  const routingZones = useMemo(() => {
+    return kurumeRainLevel === 'danger' ? allZones : excludeZonesOverlappingBounds(allZones, KURUME_BBOX);
+  }, [allZones, kurumeRainLevel]);
+
   // 危険エリアで塞がれた道路区間を除いた経路探索用グラフ。危険エリアの空間インデックス
-  // 構築・全ノード/全区間の通行可否判定という重い前処理なので、道路グラフ・危険エリアが
-  // 変わったときだけ1回作り直す(GPS位置の更新では作り直さない)。
+  // 構築・全ノード/全区間の通行可否判定という重い前処理(実データで約1.4秒)なので、
+  // 道路グラフ・routingZonesが変わったときだけ作り直す(GPS位置の更新では作り直さない。
+  // routingZonesはkurumeRainLevelが「危険」をまたいで変化したときだけ変わるので、
+  // 雨量ポーリングのたびに毎回作り直すわけではない)。
   // 実際の浸水想定区域データ(floodZones.json)の取得が完了するまでは作らない。
   // 読込中・読込失敗のときにテストデータだけで照合したルートを「安全なルート」として
   // 表示してしまわないようにするため。
   const safeGraph = useMemo(() => {
     if (floodZonesStatus !== 'done' || roadGraph.nodes.length === 0) return null;
-    return buildSafeRoutingGraph(roadGraph, allZones);
-  }, [roadGraph, allZones, floodZonesStatus]);
+    return buildSafeRoutingGraph(roadGraph, routingZones);
+  }, [roadGraph, routingZones, floodZonesStatus]);
 
   // 避難所ルートはuseStateで保持し、GPS位置が更新されるたびに無条件で
   // ダイクストラ法(道路グラフ全体、約87,648エッジ)を再実行することは避ける。
@@ -407,13 +421,42 @@ export default function HazardMapView() {
                   ...(activeScenarioId === scenario.id ? styles.scenarioItemBtnActive : {}),
                 }}
                 onClick={() => {
-                  window.location.search = scenario.toQueryString();
+                  // シナリオ切替時も、既にテスト位置(lat/lng)を使っていればそれを保持する
+                  // (シナリオを変えるたびに位置の上書きが消えると確認作業がやり直しになるため)。
+                  const params = new URLSearchParams(scenario.toQueryString());
+                  if (testOverrides.position) {
+                    params.set('lat', String(testOverrides.position.lat));
+                    params.set('lng', String(testOverrides.position.lng));
+                  }
+                  window.location.search = `?${params.toString()}`;
                 }}
               >
                 {scenario.label}
               </button>
             ))}
           </div>
+          <p style={styles.infoText}>
+            位置情報の許可なしでもバッジ・避難所ルートを確認できるよう、
+            現在地を久留米市内の固定座標に切り替えられます。
+          </p>
+          <button
+            style={{
+              ...styles.scenarioItemBtn,
+              ...(testOverrides.position ? styles.scenarioItemBtnActive : {}),
+            }}
+            onClick={() => {
+              window.location.search = testOverrides.position
+                ? (() => {
+                    const params = new URLSearchParams(window.location.search);
+                    params.delete('lat');
+                    params.delete('lng');
+                    return `?${params.toString()}`;
+                  })()
+                : withTestPosition(window.location.search, DEV_TEST_POSITION);
+            }}
+          >
+            {testOverrides.position ? 'テスト位置を解除' : 'テスト位置(久留米市内)を使う'}
+          </button>
         </div>
       )}
 
@@ -463,7 +506,11 @@ export default function HazardMapView() {
             この浸水想定区域は、久留米市内外問わず地図上に薄い色（赤・オレンジ）で
             表示します。久留米市内では、区域の色はバッジと同じ基準（今の雨量・
             警報）に連動しており、大雨になるにつれて赤く変わります。久留米市外では、
-            想定浸水深ランクによる固定の色分けです。
+            想定浸水深ランクによる固定の色分けです。避難所ルートも久留米市内では
+            これと同じ基準に連動しており、今の雨量・警報が「危険」の基準に達している
+            間だけ、久留米市内の浸水想定区域を通行不可として迂回します（「注意」
+            「判定エリア外」のときは久留米市内は通行可）。久留米市外は従来通り、
+            浸水想定区域を常に通行不可として扱います。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>

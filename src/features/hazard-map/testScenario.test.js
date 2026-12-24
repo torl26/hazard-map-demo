@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTestOverrides, TEST_SCENARIOS } from './testScenario.js';
+import { parseTestOverrides, TEST_SCENARIOS, DEV_TEST_POSITION, withTestPosition } from './testScenario.js';
 
 describe('parseTestOverrides', () => {
   it('returns no overrides for an empty query string', () => {
@@ -31,6 +31,47 @@ describe('parseTestOverrides', () => {
 
   it('combines rain and warning overrides from the same query string', () => {
     expect(parseTestOverrides('?rain=50&flood=1')).toEqual({ rain: 50, flood: true });
+  });
+
+  it('parses lat and lng together as a position override', () => {
+    expect(parseTestOverrides('?lat=33.3192&lng=130.5083')).toEqual({
+      position: { lat: 33.3192, lng: 130.5083 },
+    });
+  });
+
+  it('ignores lat without lng (and vice versa)', () => {
+    expect(parseTestOverrides('?lat=33.3192')).toEqual({});
+    expect(parseTestOverrides('?lng=130.5083')).toEqual({});
+  });
+
+  it('ignores a non-numeric lat or lng', () => {
+    expect(parseTestOverrides('?lat=abc&lng=130.5083')).toEqual({});
+  });
+
+  it('combines a position override with rain/warning overrides', () => {
+    expect(parseTestOverrides('?lat=33.3192&lng=130.5083&rain=55')).toEqual({
+      position: { lat: 33.3192, lng: 130.5083 },
+      rain: 55,
+    });
+  });
+});
+
+describe('withTestPosition', () => {
+  it('adds lat/lng onto an empty query string', () => {
+    expect(withTestPosition('', DEV_TEST_POSITION)).toBe('?lat=33.3152&lng=130.5113');
+  });
+
+  it('adds lat/lng alongside existing params', () => {
+    expect(withTestPosition('?rain=55', DEV_TEST_POSITION)).toBe('?rain=55&lat=33.3152&lng=130.5113');
+  });
+
+  it('replaces an existing lat/lng rather than duplicating it', () => {
+    expect(withTestPosition('?lat=1&lng=2&rain=55', DEV_TEST_POSITION)).toBe('?rain=55&lat=33.3152&lng=130.5113');
+  });
+
+  it('round-trips through parseTestOverrides', () => {
+    const search = withTestPosition('?rain=55', DEV_TEST_POSITION);
+    expect(parseTestOverrides(search).position).toEqual(DEV_TEST_POSITION);
   });
 });
 

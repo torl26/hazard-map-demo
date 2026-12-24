@@ -7,6 +7,9 @@
 //   ?heavyRain=1     … 大雨警報が出ている状態を上書きする(0でfalse、それ以外でtrue)
 //   ?flood=1         … 洪水警報が出ている状態を上書きする
 //   ?landslide=1     … 土砂災害警戒情報が出ている状態を上書きする
+//   ?lat=..&lng=..   … 現在地をこの座標に固定する(実際のGPS取得値を無視する)。
+//                      位置情報の許可なしでもバッジ・避難所ルートの挙動を確認できる
+//                      ようにするためのもの。両方そろっていないと上書きされない。
 // いずれも省略時はundefinedを返し、「上書きしない(実データをそのまま使う)」を表す。
 export function parseTestOverrides(search) {
   const params = new URLSearchParams(search);
@@ -25,7 +28,33 @@ export function parseTestOverrides(search) {
     }
   }
 
+  if (params.has('lat') && params.has('lng')) {
+    const lat = Number(params.get('lat'));
+    const lng = Number(params.get('lng'));
+    if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+      result.position = { lat, lng };
+    }
+  }
+
   return result;
+}
+
+// 開発用シナリオ切替UI向けの、久留米市内の固定テスト座標(日吉校区付近)。
+// 位置情報の許可なしでも、避難所ルート・バッジの挙動をこの座標で確認できるようにする。
+// 最寄りの避難所(日吉校区コミュニティセンター)からは約370m離れており、現在地マーカーと
+// ルートの線がどちらも重ならず見えるようにこの距離を選んでいる(市役所のすぐそば(約16m)
+// だと、避難所マーカーの真上に現在地マーカーが重なって見えなくなるため避けた)。
+export const DEV_TEST_POSITION = { lat: 33.3152, lng: 130.5113 };
+
+// 既存のクエリ文字列に対して、position(lat/lng)を追加・上書きしたクエリ文字列を返す
+// (他のパラメータ(rain等)はそのまま保持する)。既にlat/lngが含まれていれば置き換える。
+export function withTestPosition(search, position) {
+  const params = new URLSearchParams(search);
+  params.delete('lat');
+  params.delete('lng');
+  params.set('lat', String(position.lat));
+  params.set('lng', String(position.lng));
+  return `?${params.toString()}`;
 }
 
 // 開発用シナリオ切替UI(HazardMapView.jsx)向けの、名前付きシナリオ一覧。
