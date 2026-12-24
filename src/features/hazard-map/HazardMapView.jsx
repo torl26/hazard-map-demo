@@ -134,6 +134,22 @@ function RecenterButton({ position }) {
   );
 }
 
+// 開発用テスト位置(?lat=..&lng=..)が有効なときだけ、地図クリックでテスト位置を
+// クリックした地点へ移動できるようにする(本番ビルドでは呼び出し側がレンダリングしない)。
+// クリックのたびにクエリ文字列を書き換えて再読み込みする(他のシナリオ切替ボタンと
+// 同じ仕組みに揃えるため、SPA的な状態更新ではなくURL遷移で統一している)。
+function TestPositionClickHandler() {
+  useMapEvents({
+    click(e) {
+      window.location.search = withTestPosition(window.location.search, {
+        lat: e.latlng.lat,
+        lng: e.latlng.lng,
+      });
+    },
+  });
+  return null;
+}
+
 function leafletBoundsToBbox(bounds) {
   return {
     minLat: bounds.getSouth(),
@@ -215,7 +231,15 @@ function ZoneOverlays({ zoneGridIndex, kurumeRainLevel }) {
 }
 
 export default function HazardMapView() {
-  const [showHome, setShowHome] = useState(true);
+  // 開発用テストオーバーライド(シナリオ切替・テスト位置クリック)はURLを書き換えて
+  // ページ全体を再読み込みする方式のため、そのたびにホーム画面に戻ってしまうと
+  // 確認作業が「地図を開く」のクリックだらけになってしまう。URLに何らかの
+  // オーバーライドが付いている(=既に地図画面で確認作業中だった)場合は、
+  // ホーム画面を飛ばして直接地図画面を開く。
+  const [showHome, setShowHome] = useState(() => {
+    if (!import.meta.env.DEV) return true;
+    return Object.keys(parseTestOverrides(window.location.search)).length === 0;
+  });
   const { position: geoPosition, status, errorMessage, retry } = useGeolocation();
   const { warnings } = useWarnings();
   const [showInfo, setShowInfo] = useState(false);
@@ -535,6 +559,9 @@ export default function HazardMapView() {
         {floodZonesStatus === 'done' && roadGraphStatus === 'done' && sheltersStatus === 'done' && position && displayedRoute && !displayedRoute.shelter && (
           <div className="banner" style={styles.banner}>安全に到達できる避難所が見つかりませんでした</div>
         )}
+        {import.meta.env.DEV && testOverrides.position && (
+          <div className="banner" style={styles.banner}>テスト位置を使用中です。地図をクリックすると、その地点に移動します</div>
+        )}
       </div>
 
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} minZoom={MIN_ZOOM} style={{ flex: 1 }} preferCanvas>
@@ -584,6 +611,7 @@ export default function HazardMapView() {
         )}
         <AutoCenterOnce position={position} />
         <RecenterButton position={position} />
+        {import.meta.env.DEV && testOverrides.position && <TestPositionClickHandler />}
       </MapContainer>
     </div>
   );
