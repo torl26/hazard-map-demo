@@ -98,7 +98,8 @@ src/features/hazard-map/
   dangerAssessment.js                   現在地と危険エリアから危険度を判定する純粋関数
   dangerAssessment.test.js              上記のテスト
   zoneBbox.js                           危険エリアのバウンディングボックス計算・矩形重なり判定
-                                         (zoneBbox・bboxesOverlap・zonesIntersectingBounds)
+                                         (zoneBbox・bboxesOverlap・zonesIntersectingBounds・
+                                         excludeZonesOverlappingBounds)
   zoneBbox.test.js                      上記のテスト
   routing.js                            現在地から最寄りの安全な避難所までの経路を求める純粋関数
                                          (findNearestNode・isEdgeBlocked・buildSafeRoutingGraph・findSafeRoute)

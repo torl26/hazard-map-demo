@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Circle, CircleMarker, Polygon, Polyline, Popup, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useGeolocation } from './useGeolocation.js';
 import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
+import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex, excludeZonesOverlappingBounds } from './zoneBbox.js';
+import { groupZonesForRendering } from './zoneRenderGroups.js';
 import { useWarnings } from './useWarnings.js';
-import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
+import { KURUME_AREA_CODE, KURUME_BBOX, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
 import { parseTestOverrides, TEST_SCENARIOS } from './testScenario.js';
 
@@ -15,6 +17,16 @@ const LEVEL_STYLE = {
   danger: { badge: '危険', color: '#b91c1c' },
   caution: { badge: '注意', color: '#f97316' },
   unknown: { badge: '判定エリア外', color: '#94a3b8' },
+};
+
+// ゾーンのpathOptionsはレベルごとに固定なので、モジュールスコープで一度だけ生成する。
+// (コンポーネント内でオブジェクトリテラルを毎回作ると、参照が変わるたびにreact-leafletが
+// 描画中の全ポリゴンのsetStyleを呼び直してしまうため。表示範囲で絞り込んだ後でも
+// GPS位置の更新のたびにこれが無駄に走ると体感できるほど重くなりうる)
+const ZONE_PATH_OPTIONS = {
+  danger: { color: LEVEL_STYLE.danger.color, fillOpacity: 0.2 },
+  caution: { color: LEVEL_STYLE.caution.color, fillOpacity: 0.2 },
+  unknown: { color: LEVEL_STYLE.unknown.color, fillOpacity: 0.2 },
 };
 
 // 現在地マーカー。従来のピン型アイコン(Marker)は地図上の他の要素(危険エリアの
@@ -42,8 +54,10 @@ const SHELTER_HALO_OPTIONS = {
 const DEFAULT_CENTER = [33.3192, 130.5083];
 const DEFAULT_ZOOM = 15;
 
-// これより縮小(ズームアウト)できないようにする下限。DEFAULT_ZOOM(初期表示)から
-// ズームアウトできないようにする。
+// これより縮小(ズームアウト)できないようにする下限。久留米市外の危険エリアは
+// 実データで約14.7万件あり、広い範囲を表示するズームレベルほど一度に描画する
+// ゾーン数が増えて重くなる(ZoneOverlaysの表示範囲フィルタは効くが、フィルタ後の
+// 件数自体が増える)ため、DEFAULT_ZOOM(初期表示)からズームアウトできないようにする。
 const MIN_ZOOM = DEFAULT_ZOOM;
 
 // 避難所ルートの再計算をスキップする移動量のしきい値(メートル)。GPS位置はごく
@@ -52,6 +66,13 @@ const MIN_ZOOM = DEFAULT_ZOOM;
 // 既存のルートをそのまま使い回す。(危険エリアによる通行可否の判定という重い前処理は
 // buildSafeRoutingGraphでデータ取得時に1回だけ行い、ここでの再計算には含まれない。)
 const ROUTE_RECOMPUTE_THRESHOLD_M = 20;
+
+// 表示範囲の先読み(事前描画)用の余白の倍率。表示範囲の各辺に対して、この倍率分だけ
+// 外側まであらかじめゾーンを描画しておく(例: 1.0なら表示範囲の上下左右それぞれに
+// 表示範囲と同じ幅/高さの余白を持たせる=合計で縦横とも3倍、面積では約9倍の範囲を
+// 描画対象にする)。MIN_ZOOMで1画面あたりの描画範囲自体に上限を設けているぶん、
+// 余白を大きめに取ってもパン時の見た目の破綻(ポップイン)を抑えやすい。
+const PAN_PRELOAD_PADDING_FACTOR = 1.0;
 
 // routing.jsのhaversineDistanceMと同じ式。DOM非依存の純粋関数のみを使う方針
 // (このファイル内で完結させるため、既存の慣習どおりファイルごとに複製する)。
@@ -113,6 +134,81 @@ function RecenterButton({ position }) {
   );
 }
 
+function leafletBoundsToBbox(bounds) {
+  return {
+    minLat: bounds.getSouth(),
+    maxLat: bounds.getNorth(),
+    minLng: bounds.getWest(),
+    maxLng: bounds.getEast(),
+  };
+}
+
+// 地図の表示範囲に重なる危険エリアだけを描画する(久留米市外のみ。久留米市内は
+// バッジの判定根拠から浸水区域データを外しているため、塗ってしまうと判定根拠と
+// 矛盾して紛らわしい。呼び出し側でzoneGridIndexを久留米市内のzoneを除いて構築する)。
+// 約14.7万件のゾーンを常に全部Leafletのレイヤーとしてマウントすると、初期表示だけで
+// 数十秒かかりブラウザが応答不能になるため、表示範囲外のzoneはそもそも描画対象に
+// しない。パン・ズームのたびに'moveend'/'zoomend'で表示範囲を取り直し、絞り込みを
+// やり直す(危険度判定・経路探索は引き続き全件のallZonesを使うので、この絞り込みは
+// 描画だけに影響する)。絞り込み自体もzoneGridIndex(格子状の空間インデックス)を使い、
+// パン・ズームのたびに全件を線形スキャンし直すことを避けている
+// (インデックスの構築はallZonesが変わったときに1回だけ行う。buildZoneGridIndex参照)。
+function ZoneOverlays({ zoneGridIndex }) {
+  const map = useMap();
+  const [bounds, setBounds] = useState(() => leafletBoundsToBbox(map.getBounds()));
+
+  // handlersオブジェクトの参照をmapが変わらない限り安定させる(useMapEventsは
+  // handlersが変わるたびにmap.off→map.onをやり直すため、毎レンダリングで新しい
+  // オブジェクトを渡すとパン・ズームのたびに無駄な再購読が発生してしまう)。
+  const handlers = useMemo(() => {
+    const updateBounds = () => setBounds(leafletBoundsToBbox(map.getBounds()));
+    return { moveend: updateBounds, zoomend: updateBounds };
+  }, [map]);
+  useMapEvents(handlers);
+
+  // 表示範囲の外側も先読みして描画しておくことで、パンしたときに「見えていなかった
+  // ゾーンが一瞬遅れて現れる」というポップインを感じにくくする。MIN_ZOOMで一度に
+  // 描画するゾーン数の上限は抑えているので、ここは少し余裕を持たせた値にしている。
+  const paddedBounds = useMemo(() => {
+    const latPad = (bounds.maxLat - bounds.minLat) * PAN_PRELOAD_PADDING_FACTOR;
+    const lngPad = (bounds.maxLng - bounds.minLng) * PAN_PRELOAD_PADDING_FACTOR;
+    return {
+      minLat: bounds.minLat - latPad,
+      maxLat: bounds.maxLat + latPad,
+      minLng: bounds.minLng - lngPad,
+      maxLng: bounds.maxLng + lngPad,
+    };
+  }, [bounds]);
+
+  const visibleZones = useMemo(
+    () => queryZoneGridIndex(zoneGridIndex, paddedBounds),
+    [zoneGridIndex, paddedBounds]
+  );
+
+  // 表示範囲内のzoneをLeafletに渡す前に、危険度レベルごとの1つのマルチポリゴンへ
+  // まとめる(groupZonesForRendering参照)。zoneひとつずつに個別のPolygonレイヤーを
+  // 作ると、表示範囲内のzone数が多い場所でパン・ズームのたびにそれだけの数のレイヤー
+  // 構築が発生して重くなるため。
+  const { polygonPositionsByLevel, circles } = useMemo(
+    () => groupZonesForRendering(visibleZones),
+    [visibleZones]
+  );
+
+  return [
+    ...Object.entries(polygonPositionsByLevel).map(([level, positions]) => (
+      <Polygon key={`level-${level}`} positions={positions} pathOptions={ZONE_PATH_OPTIONS[level]} />
+    )),
+    ...circles.map(zone => (
+      <Circle
+        key={zone.id}
+        center={zone.shape.center}
+        radius={zone.shape.radiusM}
+        pathOptions={ZONE_PATH_OPTIONS[zone.level]}
+      />
+    )),
+  ];
+}
+
 export default function HazardMapView() {
   const [showHome, setShowHome] = useState(true);
   const { position, status, errorMessage, retry } = useGeolocation();
@@ -168,6 +264,14 @@ export default function HazardMapView() {
   }, []);
 
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
+
+  // 地図上に塗る対象は久留米市外のzoneだけ(久留米市内はバッジの判定根拠から浸水区域
+  // データを外しているため、塗ると判定根拠と矛盾して紛らわしい)。ルート計算・久留米
+  // 市外の危険度バッジ判定には引き続きallZones(久留米市内のzoneも含む全件)を使う。
+  const zoneGridIndex = useMemo(() => {
+    const zonesOutsideKurume = excludeZonesOverlappingBounds(allZones, KURUME_BBOX);
+    return buildZoneGridIndex(zonesOutsideKurume.map(zone => ({ zone, bbox: zoneBbox(zone) })));
+  }, [allZones]);
 
   // 開発時に、実際の雨を待たずに「大雨が降っている」状況をURLクエリパラメータで
   // 再現してテストできるようにする(例: ?rain=60&flood=1)。本番ビルドでは
@@ -347,6 +451,9 @@ export default function HazardMapView() {
             ランクによる簡易な割り当て（3m以上で危険、3m未満で注意）で
             判定します。こちらも実際の避難判断に使える精度の危険度評価では
             ありません。どちらの場合も、実際の河川水位とは連携していません。
+            久留米市外のみ、この浸水想定区域を地図上に薄い色（赤・オレンジ）で
+            表示します。久留米市内はバッジの判定根拠から浸水想定区域データを
+            外しているため、表示すると判定根拠と矛盾して紛らわしく、表示しません。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
@@ -379,6 +486,7 @@ export default function HazardMapView() {
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
         />
 
+        <ZoneOverlays zoneGridIndex={zoneGridIndex} />
         {position && (
           <>
             <CircleMarker

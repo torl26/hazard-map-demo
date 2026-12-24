@@ -5,6 +5,7 @@ import {
   zonesIntersectingBounds,
   buildZoneGridIndex,
   queryZoneGridIndex,
+  excludeZonesOverlappingBounds,
 } from './zoneBbox.js';
 
 function circleZone(id, lat, lng, radiusM) {
@@ -120,5 +121,35 @@ describe('buildZoneGridIndex / queryZoneGridIndex', () => {
     const result = queryZoneGridIndex(index, bounds);
     const hugeMatches = result.filter(z => z.id === 'huge');
     expect(hugeMatches).toHaveLength(1);
+  });
+});
+
+describe('excludeZonesOverlappingBounds', () => {
+  const kurumeBbox = { minLat: 33.15, maxLat: 33.42, minLng: 130.40, maxLng: 130.65 };
+
+  it('keeps a zone entirely outside the given bounds', () => {
+    const zoneOutside = circleZone('outside', 34.000, 131.000, 10);
+    expect(excludeZonesOverlappingBounds([zoneOutside], kurumeBbox)).toEqual([zoneOutside]);
+  });
+
+  it('removes a zone entirely inside the given bounds', () => {
+    const zoneInside = circleZone('inside', 33.300, 130.500, 10);
+    expect(excludeZonesOverlappingBounds([zoneInside], kurumeBbox)).toEqual([]);
+  });
+
+  it('removes a zone that only partially overlaps the given bounds', () => {
+    const zoneStraddling = polygonZone('straddling', [
+      [33.40, 130.50],
+      [33.50, 130.50],
+      [33.50, 130.60],
+      [33.40, 130.60],
+    ]);
+    expect(excludeZonesOverlappingBounds([zoneStraddling], kurumeBbox)).toEqual([]);
+  });
+
+  it('keeps zones outside and removes zones inside when mixed', () => {
+    const zoneOutside = circleZone('outside', 34.000, 131.000, 10);
+    const zoneInside = circleZone('inside', 33.300, 130.500, 10);
+    expect(excludeZonesOverlappingBounds([zoneOutside, zoneInside], kurumeBbox)).toEqual([zoneOutside]);
   });
 });

@@ -41,6 +41,16 @@ export function zonesIntersectingBounds(zonesWithBbox, bounds) {
   return zonesWithBbox.filter(({ bbox }) => bboxesOverlap(bbox, bounds)).map(({ zone }) => zone);
 }
 
+// boundsと(端点が触れるだけでも)重なるzoneを取り除く。「このエリア内では
+// このzoneデータを判定根拠にもルート計算にも使わない」場面の表示用絞り込みに使う
+// (例: 久留米市内は雨量・警報だけで危険度バッジを決めており、浸水区域データとは
+// 無関係なため、久留米市内と重なるzoneを地図上に塗ってしまうと判定根拠と矛盾して
+// 紛らわしい。HazardMapView.jsxのZoneOverlaysが、この関数でKURUME_BBOXと重なる
+// zoneを除いてから描画する)。
+export function excludeZonesOverlappingBounds(zones, bounds) {
+  return zones.filter(zone => !bboxesOverlap(zoneBbox(zone), bounds));
+}
+
 // パン・ズームのたびにzonesIntersectingBounds(全件=約14.7万件の線形スキャン)を
 // 呼び直すと、表示範囲が変わる操作そのものが重く感じられる。緯度経度を固定サイズの
 // 格子(セル)に分けたインデックスを一度だけ作り、以降の問い合わせはその表示範囲に
