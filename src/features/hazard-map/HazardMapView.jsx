@@ -6,10 +6,10 @@ import HomeScreen from './HomeScreen.jsx';
 import { hazardZones } from './hazardZones.js';
 import { assessDangerAtPoint } from './dangerAssessment.js';
 import { buildSafeRoutingGraph, findSafeRoute } from './routing.js';
-import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex } from './zoneBbox.js';
+import { zoneBbox, buildZoneGridIndex, queryZoneGridIndex, overrideZoneLevelsOverlappingBounds } from './zoneBbox.js';
 import { groupZonesForRendering } from './zoneRenderGroups.js';
 import { useWarnings } from './useWarnings.js';
-import { KURUME_AREA_CODE, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
+import { KURUME_AREA_CODE, KURUME_BBOX, getAreaWarningState, escalateLevelForWarnings, isWithinKurumeBbox } from './warningEscalation.js';
 import { useRainfall } from './useRainfall.js';
 import { parseTestOverrides, TEST_SCENARIOS } from './testScenario.js';
 
@@ -143,10 +143,7 @@ function leafletBoundsToBbox(bounds) {
   };
 }
 
-// 地図の表示範囲に重なる危険エリアだけを描画する(久留米市内外問わず全件が対象。
-// 久留米市内の危険度バッジの判定根拠は雨量・警報だけであり浸水区域データとは
-// 連動していないため、区域が塗られていてもバッジと一致しない場合があるが、
-// これは参考情報としての表示だと割り切った意図した仕様)。
+// 地図の表示範囲に重なる危険エリアだけを描画する(久留米市内外問わず全件が対象)。
 // 約14.7万件のゾーンを常に全部Leafletのレイヤーとしてマウントすると、初期表示だけで
 // 数十秒かかりブラウザが応答不能になるため、表示範囲外のzoneはそもそも描画対象に
 // しない。パン・ズームのたびに'moveend'/'zoomend'で表示範囲を取り直し、絞り込みを
@@ -154,7 +151,14 @@ function leafletBoundsToBbox(bounds) {
 // 描画だけに影響する)。絞り込み自体もzoneGridIndex(格子状の空間インデックス)を使い、
 // パン・ズームのたびに全件を線形スキャンし直すことを避けている
 // (インデックスの構築はallZonesが変わったときに1回だけ行う。buildZoneGridIndex参照)。
-function ZoneOverlays({ zoneGridIndex }) {
+//
+// 久留米市内のzoneだけは、表示直前にlevelを固定の浸水想定深ランクから
+// kurumeRainLevel(今の雨量・警報から判定した危険度)へ上書きする。久留米市内の
+// 危険度バッジ自体がこの値で決まっているため、地図の塗り色もこれに連動させることで
+// 「塗りとバッジが矛盾する」という以前の問題を避けつつ、大雨時にはその場で赤く
+// 変わるようにしている。上書きは表示範囲内(zoneGridIndexから絞り込んだ後)の
+// zoneだけに行うため、全件(約14.7万件)を毎回舐め直すことはない。
+function ZoneOverlays({ zoneGridIndex, kurumeRainLevel }) {
   const map = useMap();
   const [bounds, setBounds] = useState(() => leafletBoundsToBbox(map.getBounds()));
 
@@ -181,10 +185,10 @@ function ZoneOverlays({ zoneGridIndex }) {
     };
   }, [bounds]);
 
-  const visibleZones = useMemo(
-    () => queryZoneGridIndex(zoneGridIndex, paddedBounds),
-    [zoneGridIndex, paddedBounds]
-  );
+  const visibleZones = useMemo(() => {
+    const zones = queryZoneGridIndex(zoneGridIndex, paddedBounds);
+    return overrideZoneLevelsOverlappingBounds(zones, KURUME_BBOX, kurumeRainLevel);
+  }, [zoneGridIndex, paddedBounds, kurumeRainLevel]);
 
   // 表示範囲内のzoneをLeafletに渡す前に、危険度レベルごとの1つのマルチポリゴンへ
   // まとめる(groupZonesForRendering参照)。zoneひとつずつに個別のPolygonレイヤーを
@@ -266,10 +270,10 @@ export default function HazardMapView() {
 
   const allZones = useMemo(() => [...hazardZones, ...floodZones], [floodZones]);
 
-  // 地図上には浸水想定区域を久留米市内外問わず全件塗る(参考情報としての表示。
-  // 久留米市内の危険度バッジの判定根拠は引き続き雨量・警報だけであり、浸水区域
-  // データとは連動していないため、市内で雨が降っていなくても区域が塗られたまま
-  // になり得る。これは意図した仕様)。
+  // 地図上には浸水想定区域を久留米市内外問わず全件塗る。ただし久留米市内のzoneは
+  // ZoneOverlays内でlevelをkurumeRainLevel(今の雨量・警報から判定した危険度)に
+  // 上書きしてから描画するため、実際に塗られる色は固定の浸水想定深ランクではなく
+  // 今の雨量・警報に連動する(大雨になれば赤くなる)。
   const zoneGridIndex = useMemo(() => {
     return buildZoneGridIndex(allZones.map(zone => ({ zone, bbox: zoneBbox(zone) })));
   }, [allZones]);
@@ -289,11 +293,15 @@ export default function HazardMapView() {
     ...(testOverrides.flood !== undefined ? { flood: testOverrides.flood } : {}),
     ...(testOverrides.landslide !== undefined ? { landslide: testOverrides.landslide } : {}),
   };
+  // 久留米市内全体に対して単一のアメダス観測点・警報エリアの値を使っているため、
+  // 現在地の有無・正確な位置に関わらず算出できる(位置情報がなくても地図の塗り色を
+  // 更新できるようにするため、position依存のdangerLevelとは別に切り出している)。
+  const kurumeRainLevel = escalateLevelForWarnings('unknown', warningState, rainfall1hMm ?? 0);
   let dangerLevel = 'unknown';
   if (position) {
     dangerLevel = isWithinKurumeBbox(position.lat, position.lng)
       // 久留米市内: 浸水区域データは使わず、雨量・警報だけで判定する
-      ? escalateLevelForWarnings('unknown', warningState, rainfall1hMm ?? 0)
+      ? kurumeRainLevel
       // 久留米市外: 従来通り浸水区域データだけで判定する
       : assessDangerAtPoint(position.lat, position.lng, allZones).level;
   }
@@ -453,9 +461,9 @@ export default function HazardMapView() {
             判定します。こちらも実際の避難判断に使える精度の危険度評価では
             ありません。どちらの場合も、実際の河川水位とは連携していません。
             この浸水想定区域は、久留米市内外問わず地図上に薄い色（赤・オレンジ）で
-            参考表示します。久留米市内はバッジの判定根拠がこの区域データとは
-            連動していないため、雨が降っていなくても区域が塗られたままのことが
-            あります（区域の色＝今の危険度ではありません）。
+            表示します。久留米市内では、区域の色はバッジと同じ基準（今の雨量・
+            警報）に連動しており、大雨になるにつれて赤く変わります。久留米市外では、
+            想定浸水深ランクによる固定の色分けです。
           </p>
           <button className="info-close-btn" style={styles.infoCloseBtn} onClick={() => setShowInfo(false)}>閉じる</button>
         </div>
@@ -488,7 +496,7 @@ export default function HazardMapView() {
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors / 出典：国土数値情報（洪水浸水想定区域データ）（国土交通省）'
         />
 
-        <ZoneOverlays zoneGridIndex={zoneGridIndex} />
+        <ZoneOverlays zoneGridIndex={zoneGridIndex} kurumeRainLevel={kurumeRainLevel} />
         {position && (
           <>
             <CircleMarker

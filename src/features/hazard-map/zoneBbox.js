@@ -51,6 +51,15 @@ export function excludeZonesOverlappingBounds(zones, bounds) {
   return zones.filter(zone => !bboxesOverlap(zoneBbox(zone), bounds));
 }
 
+// boundsと重なるzoneのlevelだけを指定のlevelに置き換える(元の配列・zoneオブジェクトは
+// 変更しない)。久留米市内のzoneの塗り色を、固定の浸水想定深ランクではなく「今の雨量・
+// 警報から判定した危険度」に連動させるために使う(HazardMapView.jsxのZoneOverlays参照)。
+export function overrideZoneLevelsOverlappingBounds(zones, bounds, level) {
+  return zones.map(zone =>
+    bboxesOverlap(zoneBbox(zone), bounds) ? { ...zone, level } : zone
+  );
+}
+
 // パン・ズームのたびにzonesIntersectingBounds(全件=約14.7万件の線形スキャン)を
 // 呼び直すと、表示範囲が変わる操作そのものが重く感じられる。緯度経度を固定サイズの
 // 格子(セル)に分けたインデックスを一度だけ作り、以降の問い合わせはその表示範囲に

@@ -6,6 +6,7 @@ import {
   buildZoneGridIndex,
   queryZoneGridIndex,
   excludeZonesOverlappingBounds,
+  overrideZoneLevelsOverlappingBounds,
 } from './zoneBbox.js';
 
 function circleZone(id, lat, lng, radiusM) {
@@ -151,5 +152,34 @@ describe('excludeZonesOverlappingBounds', () => {
     const zoneOutside = circleZone('outside', 34.000, 131.000, 10);
     const zoneInside = circleZone('inside', 33.300, 130.500, 10);
     expect(excludeZonesOverlappingBounds([zoneOutside, zoneInside], kurumeBbox)).toEqual([zoneOutside]);
+  });
+});
+
+describe('overrideZoneLevelsOverlappingBounds', () => {
+  const kurumeBbox = { minLat: 33.15, maxLat: 33.42, minLng: 130.40, maxLng: 130.65 };
+
+  it('replaces the level of a zone overlapping the bounds', () => {
+    const zoneInside = circleZone('inside', 33.300, 130.500, 10);
+    const [result] = overrideZoneLevelsOverlappingBounds([zoneInside], kurumeBbox, 'caution');
+    expect(result.level).toBe('caution');
+  });
+
+  it('leaves zones outside the bounds unchanged', () => {
+    const zoneOutside = circleZone('outside', 34.000, 131.000, 10);
+    const [result] = overrideZoneLevelsOverlappingBounds([zoneOutside], kurumeBbox, 'caution');
+    expect(result).toBe(zoneOutside);
+    expect(result.level).toBe('danger');
+  });
+
+  it('does not mutate the original zone object', () => {
+    const zoneInside = circleZone('inside', 33.300, 130.500, 10);
+    overrideZoneLevelsOverlappingBounds([zoneInside], kurumeBbox, 'caution');
+    expect(zoneInside.level).toBe('danger');
+  });
+
+  it('preserves the rest of the zone fields when overriding', () => {
+    const zoneInside = circleZone('inside', 33.300, 130.500, 10);
+    const [result] = overrideZoneLevelsOverlappingBounds([zoneInside], kurumeBbox, 'unknown');
+    expect(result).toEqual({ ...zoneInside, level: 'unknown' });
   });
 });
